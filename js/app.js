@@ -1,6 +1,7 @@
-import { I18N, formatMoney, formatColFull } from "./i18n.js?v=20261125e";
-import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261125e";
-import { VehicleWorkbench } from "./vehicles.js?v=20261125e";
+import { I18N, formatMoney, formatColFull } from "./i18n.js?v=20261129a";
+import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261129a";
+import { VehicleWorkbench } from "./vehicles.js?v=20261129a";
+import { HarvestTimer } from "./harvest-timer.js?v=20261129a";
 
 const scanner = new RobRunScanner();
 
@@ -100,6 +101,7 @@ const els = {
 };
 
 const vehiclesUI = new VehicleWorkbench(els.viewVehicles, () => state.lang, () => t());
+const harvestTimer = new HarvestTimer(document.getElementById("harvest-widget"), () => state.lang, () => t());
 
 function t() {
   return I18N[state.lang] || I18N.en;
@@ -199,6 +201,7 @@ function applyLanguage() {
   renderAll();
   if (state.view === "database") renderDatabase();
   if (state.view === "vehicles") vehiclesUI.render();
+  harvestTimer.applyLanguage();
 }
 
 // Render annotated canvas (live viewport or export PNG with legend)
