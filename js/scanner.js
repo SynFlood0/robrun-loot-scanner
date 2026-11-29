@@ -57,6 +57,511 @@ export class RobRunScanner {
     return { W, H, data, canvas: c };
   }
 
+  detectGrids(W, H, data, maxPanels = 2) {
+    const gray = new Float32Array(W * H);
+    const sat = new Float32Array(W * H);
+    for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+      const r = data[p], g = data[p + 1], b = data[p + 2];
+      gray[i] = (r + g + b) / 3;
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      sat[i] = mx - mn;
+    }
+
+    // 1. Unbiased, zero-shift 2D grid-line feature maps
+    const vMap = new Float32Array(W * H);
+    if (W > 10) {
+      for (let y = 0; y < H; y++) {
+        const ro = y * W;
+        for (let x = 0; x < 4; x++) {
+          const m = gray[ro + x];
+          if (sat[ro + x] < 34 && m > 26 && m < 138) {
+            const rv = 0.5 * (gray[ro + x + 3] + gray[ro + x + 4]);
+            if (m > rv + 3.8 && rv < 74) vMap[ro + x] = 0.45;
+          }
+        }
+        for (let x = 4; x < W - 4; x++) {
+          const m = gray[ro + x];
+          if (sat[ro + x] >= 34 || m <= 26 || m >= 138) continue;
+          const l = 0.5 * (gray[ro + x - 3] + gray[ro + x - 4]);
+          const r = 0.5 * (gray[ro + x + 3] + gray[ro + x + 4]);
+          if (m > l + 2.8 && m > r + 2.8) {
+            vMap[ro + x] = (l < 74 && r < 74) ? 1.15 : 1.0;
+          } else if ((m > r + 4.2 && r < 74 && Math.abs(m - l) < 13) || (m > l + 4.2 && l < 74 && Math.abs(m - r) < 13)) {
+            vMap[ro + x] = 0.45;
+          }
+        }
+        for (let x = W - 4; x < W; x++) {
+          const m = gray[ro + x];
+          if (sat[ro + x] < 34 && m > 26 && m < 138) {
+            const lv = 0.5 * (gray[ro + x - 3] + gray[ro + x - 4]);
+            if (m > lv + 3.8 && lv < 74) vMap[ro + x] = 0.45;
+          }
+        }
+      }
+    }
+    const vs = new Float32Array(vMap);
+    for (let y = 0; y < H; y++) {
+      const ro = y * W;
+      for (let x = 1; x < W - 1; x++) {
+        vs[ro + x] = 0.25 * vMap[ro + x - 1] + 0.5 * vMap[ro + x] + 0.25 * vMap[ro + x + 1];
+      }
+    }
+
+    const hMap = new Float32Array(W * H);
+    if (H > 10) {
+      for (let y = 0; y < 2; y++) {
+        const r0 = y * W, r2 = (y + 2) * W, r3 = (y + 3) * W;
+        for (let x = 0; x < W; x++) {
+          const m = gray[r0 + x];
+          if (sat[r0 + x] < 28 && m > 28 && m < 135) {
+            const bl = 0.5 * (gray[r2 + x] + gray[r3 + x]);
+            if (bl < 68 && m > bl + 4.0) hMap[r0 + x] = 1.0;
+          }
+        }
+      }
+      for (let y = 2; y < H - 3; y++) {
+        const rm1 = (y - 1) * W, r0 = y * W, rp1 = (y + 1) * W, rp2 = (y + 2) * W, rp3 = (y + 3) * W;
+        for (let x = 0; x < W; x++) {
+          const g0 = gray[r0 + x];
+          if (sat[r0 + x] >= 28 || g0 <= 28 || g0 >= 135) continue;
+          const gm1 = gray[rm1 + x];
+          const gp1 = gray[rp1 + x];
+          const gp2 = gray[rp2 + x];
+          const below = 0.5 * (gp2 + gray[rp3 + x]);
+          if (below < 64 && gm1 > below + 6.0 && g0 > below + 3.2 && gp1 < gm1 - 3.2 && gp2 < g0 - 2.5) {
+            hMap[r0 + x] = 1.0;
+          } else if (below < 82 && gm1 > below + 8.0 && g0 > below + 4.8 && gp1 < gm1 - 4.2) {
+            hMap[r0 + x] = 0.7;
+          }
+        }
+      }
+    }
+    const hs = new Float32Array(hMap);
+    for (let y = 1; y < H - 1; y++) {
+      const rm = (y - 1) * W, r0 = y * W, rp = (y + 1) * W;
+      for (let x = 0; x < W; x++) {
+        hs[r0 + x] = 0.25 * hMap[rm + x] + 0.5 * hMap[r0 + x] + 0.25 * hMap[rp + x];
+      }
+    }
+
+    // 2. Prefix sums for O(1) segment & rectangle queries
+    // vInt[(y)*W + x] = cumsum of vs along y (size (H+1)*W)
+    const vInt = new Float32Array((H + 1) * W);
+    for (let y = 0; y < H; y++) {
+      const prev = y * W, cur = (y + 1) * W;
+      for (let x = 0; x < W; x++) vInt[cur + x] = vInt[prev + x] + vs[prev + x];
+    }
+    // hInt[y*(W+1) + x] = cumsum of hs along x (size H*(W+1))
+    const hInt = new Float32Array(H * (W + 1));
+    for (let y = 0; y < H; y++) {
+      const sOff = y * W, dOff = y * (W + 1);
+      let acc = 0;
+      for (let x = 0; x < W; x++) {
+        acc += hs[sOff + x];
+        hInt[dOff + x + 1] = acc;
+      }
+    }
+    // 2D integral images for dark mask (<74) & gray
+    const W1 = W + 1;
+    const dInt = new Float32Array((H + 1) * W1);
+    const gInt = new Float32Array((H + 1) * W1);
+    for (let y = 0; y < H; y++) {
+      const sOff = y * W, pOff = y * W1, cOff = (y + 1) * W1;
+      let dRow = 0, gRow = 0;
+      for (let x = 0; x < W; x++) {
+        const gv = gray[sOff + x];
+        dRow += gv < 74 ? 1 : 0;
+        gRow += gv;
+        dInt[cOff + x + 1] = dInt[pOff + x + 1] + dRow;
+        gInt[cOff + x + 1] = gInt[pOff + x + 1] + gRow;
+      }
+    }
+
+    const segV = (x, y1, y2) => {
+      if (x < 0 || x >= W) return 0;
+      const a = y1 < 0 ? 0 : y1 > H ? H : y1;
+      const b = y2 < 0 ? 0 : y2 > H ? H : y2;
+      return b > a ? (vInt[b * W + x] - vInt[a * W + x]) / (b - a) : 0;
+    };
+    const segH = (y, x1, x2) => {
+      if (y < 0 || y >= H) return 0;
+      const a = x1 < 0 ? 0 : x1 > W ? W : x1;
+      const b = x2 < 0 ? 0 : x2 > W ? W : x2;
+      return b > a ? (hInt[y * W1 + b] - hInt[y * W1 + a]) / (b - a) : 0;
+    };
+    const rectMean = (ii, x1, y1, x2, y2) => {
+      const xa = x1 < 0 ? 0 : x1 > W ? W : x1;
+      const xb = x2 < 0 ? 0 : x2 > W ? W : x2;
+      const ya = y1 < 0 ? 0 : y1 > H ? H : y1;
+      const yb = y2 < 0 ? 0 : y2 > H ? H : y2;
+      const area = (xb - xa) * (yb - ya);
+      if (area <= 0) return 0;
+      return (ii[yb * W1 + xb] - ii[ya * W1 + xb] - ii[yb * W1 + xa] + ii[ya * W1 + xa]) / area;
+    };
+
+    // 3. Strip-averaged 2D autocorrelation -> candidate square cell periods P
+    let pMin = 32;
+    let pMax = Math.min(175, Math.floor(W / 3), Math.floor(H / 2));
+    if (pMax < pMin) {
+      pMin = Math.max(16, Math.min(Math.floor(W / 4), Math.floor(H / 2)));
+      pMax = Math.max(pMin + 2, Math.min(Math.floor(W / 3), Math.floor(H / 2)));
+    }
+
+    const bV = 16;
+    const nhB = Math.max(1, Math.floor(H / bV));
+    const vStrips = new Float32Array(nhB * W);
+    for (let bi = 0; bi < nhB; bi++) {
+      const y0 = bi * bV, y1 = Math.min(H, y0 + bV), inv = 1 / (y1 - y0);
+      const dst = bi * W;
+      for (let x = 0; x < W; x++) {
+        vStrips[dst + x] = (vInt[y1 * W + x] - vInt[y0 * W + x]) * inv;
+      }
+    }
+    const acV = new Float32Array(pMax + 4);
+    const sxStep = W > 1000 ? 2 : 1;
+    for (let bi = 0; bi < nhB; bi++) {
+      const ro = bi * W;
+      for (let p = pMin; p <= pMax; p++) {
+        let s = 0;
+        const lim = W - p;
+        for (let x = 0; x < lim; x += sxStep) {
+          const v = vStrips[ro + x];
+          if (v > 0.04) s += v * vStrips[ro + x + p];
+        }
+        acV[p] += s * sxStep;
+      }
+    }
+
+    const bH = 16;
+    const nwB = Math.max(1, Math.floor(W / bH));
+    const hStrips = new Float32Array(nwB * H); // transposed [strip][y] for cache locality!
+    for (let bi = 0; bi < nwB; bi++) {
+      const x0 = bi * bH, x1 = Math.min(W, x0 + bH), inv = 1 / (x1 - x0);
+      const dst = bi * H;
+      for (let y = 0; y < H; y++) {
+        hStrips[dst + y] = (hInt[y * W1 + x1] - hInt[y * W1 + x0]) * inv;
+      }
+    }
+    const acH = new Float32Array(pMax + 4);
+    const syStep = H > 1000 ? 2 : 1;
+    for (let bi = 0; bi < nwB; bi++) {
+      const ro = bi * H;
+      for (let p = Math.max(1, pMin - 2); p <= Math.min(H - 1, pMax + 2); p++) {
+        let s = 0;
+        const lim = H - p;
+        for (let y = 0; y < lim; y += syStep) {
+          const v = hStrips[ro + y];
+          if (v > 0.04) s += v * hStrips[ro + y + p];
+        }
+        acH[p] += s * syStep;
+      }
+    }
+
+    const joint = new Float32Array(pMax + 1);
+    for (let p = pMin; p <= pMax; p++) {
+      let hv = 0;
+      for (let q = Math.max(0, p - 2); q <= Math.min(pMax + 2, p + 2); q++) {
+        if (acH[q] > hv) hv = acH[q];
+      }
+      joint[p] = acV[p] * hv;
+    }
+
+    const rawPeriods = [];
+    const jWork = new Float32Array(joint);
+    for (let k = 0; k < 4; k++) {
+      let bp = -1, bv = 0;
+      for (let p = pMin; p <= pMax; p++) {
+        if (jWork[p] > bv) { bv = jWork[p]; bp = p; }
+      }
+      if (bp < pMin || bv <= 0) break;
+      rawPeriods.push(bp);
+      for (let q = Math.max(0, bp - 4); q <= Math.min(pMax, bp + 4); q++) jWork[q] = 0;
+    }
+    const extraP = [];
+    for (const p of rawPeriods) {
+      for (const div of [2, 3]) {
+        const sub = Math.round(p / div);
+        if (sub >= pMin && sub <= pMax) extraP.push(sub);
+      }
+    }
+    const candPeriods = [];
+    for (const p of [...rawPeriods, ...extraP]) {
+      if (candPeriods.every((q) => Math.abs(p - q) > 2)) candPeriods.push(p);
+      if (candPeriods.length >= 5) break;
+    }
+
+    const expandAndRefine = (P, px0, py0, step) => {
+      const edgeTol = Math.max(4, Math.round(0.16 * P));
+      let bestSnapSc = -1, ax = px0, ay = py0;
+      for (let dy = -step; dy <= step; dy++) {
+        const yy = py0 + dy;
+        if (yy < -3 || yy + 2 * P > H + 3) continue;
+        for (let dx = -step; dx <= step; dx++) {
+          const xx = px0 + dx;
+          if (xx < -3 || xx + 3 * P > W + 3) continue;
+          const v1 = 0.5 * (segV(xx + P, yy, yy + 2 * P) + segV(xx + 2 * P, yy, yy + 2 * P));
+          const v0 = 0.5 * (segV(xx, yy, yy + 2 * P) + segV(xx + 3 * P, yy, yy + 2 * P));
+          const h1 = 0.5 * (segH(yy, xx, xx + 3 * P) + segH(yy + P, xx, xx + 3 * P));
+          const h0 = segH(yy + 2 * P, xx, xx + 3 * P);
+          const sc = (v1 + 0.35 * v0) * (h1 + 0.35 * h0);
+          if (sc > bestSnapSc) { bestSnapSc = sc; ax = xx; ay = yy; }
+        }
+      }
+
+      let cLeft = 0, cRight = 3, rTop = 0, rBot = 2;
+
+      const rowValid = (ry, xL, xR, nc, isTopEdge, stepP = P) => {
+        const tolY = Math.max(4, Math.round(0.14 * stepP));
+        if (ry < -tolY || ry + stepP > H + tolY) return false;
+        const yBotR = Math.round(ry + stepP);
+        const hsTop = ry >= 0 ? segH(ry, xL + 3, xR - 3) : 0;
+        const hsBot = yBotR < H ? segH(yBotR, xL + 3, xR - 3) : 0.25;
+        let vThrough = 0;
+        if (nc >= 2) {
+          for (let k = 1; k < nc; k++) vThrough += segV(Math.round(xL + k * stepP), ry + 3, yBotR - 3);
+          vThrough /= (nc - 1);
+        }
+        const dk = rectMean(dInt, xL + 4, ry + 2, xR - 4, ry + 6);
+        const meanTopG = rectMean(gInt, xL + 4, ry + 2, xR - 4, ry + 6);
+        if (meanTopG > 96) return false;
+        if (isTopEdge && ry <= 3) {
+          return (vThrough > 0.14 && hsBot > 0.12 && dk > 0.18) || (hsTop > 0.12 && vThrough > 0.10 && dk > 0.18);
+        }
+        if (vThrough > 0.18 && dk > 0.14) return true;
+        if (isTopEdge) return vThrough > 0.09 && hsTop > 0.14 && dk > 0.24;
+        return hsTop > 0.13 && vThrough > 0.06 && dk > 0.20;
+      };
+
+      const colValid = (cx, yT, yB, nr, side) => {
+        if (cx < -edgeTol || cx + P > W + edgeTol) return false;
+        const seamX = side === "left" ? cx + P : cx;
+        const outerX = side === "left" ? cx : cx + P;
+        if (segV(seamX, yT + 3, yB - 3) < 0.10) return false;
+        const visL = Math.max(0, cx + 3);
+        const visR = Math.min(W, cx + P - 3);
+        if (visR - visL < Math.max(12, Math.floor(P * 0.5))) return false;
+        const midX = (visL + visR) >> 1;
+        let hL = 0, hR = 0, dkL = 0, dkR = 0;
+        for (let r = 0; r < nr; r++) {
+          const ry = Math.max(0, yT + r * P);
+          hL += segH(ry, visL, Math.max(visL + 1, midX - 1));
+          hR += segH(ry, Math.min(visR - 1, midX + 1), visR);
+          dkL += rectMean(dInt, visL, ry + 2, Math.max(visL + 1, midX - 1), ry + 6);
+          dkR += rectMean(dInt, Math.min(visR - 1, midX + 1), ry + 2, visR, ry + 6);
+        }
+        const invNr = 1 / Math.max(1, nr);
+        hL *= invNr; hR *= invNr; dkL *= invNr; dkR *= invNr;
+        const minHalfH = P < 55 ? 0.08 : 0.11;
+        if (Math.min(hL, hR) < minHalfH || 0.5 * (hL + hR) < (P < 55 ? 0.13 : 0.16)) return false;
+        if (Math.min(dkL, dkR) < 0.22) return false;
+        if (outerX >= 5 && outerX <= W - 6) {
+          if (segV(outerX, yT + 3, yB - 3) < 0.04 && Math.min(hL, hR) < 0.24) return false;
+        }
+        return true;
+      };
+
+      for (let pass = 0; pass < 2; pass++) {
+        while (rBot - rTop < 12 && rowValid(ay + (rTop - 1) * P, ax + cLeft * P, ax + cRight * P, cRight - cLeft, true)) rTop--;
+        while (rBot - rTop < 12 && rowValid(ay + rBot * P, ax + cLeft * P, ax + cRight * P, cRight - cLeft, false)) rBot++;
+        while (cRight - cLeft < 8 && colValid(ax + (cLeft - 1) * P, ay + rTop * P, ay + rBot * P, rBot - rTop, "left")) cLeft--;
+        while (cRight - cLeft < 8 && colValid(ax + cRight * P, ay + rTop * P, ay + rBot * P, rBot - rTop, "right")) cRight++;
+      }
+
+      const ncols = cRight - cLeft;
+      let nrows = rBot - rTop;
+      if (ncols < 3 || nrows < 2) return null;
+
+      const x0Init = ax + cLeft * P;
+      const y0Init = ay + rTop * P;
+
+      // Sub-pixel refinement of (x0, cw)
+      const ys0 = Math.max(0, y0Init + 2), ys1 = Math.min(H, y0Init + nrows * P - 2);
+      const invYs = 1 / Math.max(1, ys1 - ys0);
+      const vProf = new Float32Array(W);
+      for (let x = 0; x < W; x++) vProf[x] = (vInt[ys1 * W + x] - vInt[ys0 * W + x]) * invYs;
+
+      let bestRx = -1e9, x0F = x0Init, cwF = P;
+      for (let cw4 = Math.round((P - 2) * 4); cw4 <= Math.round((P + 2) * 4); cw4++) {
+        const cwC = cw4 * 0.25;
+        for (let x02 = Math.round((x0Init - 3) * 2); x02 <= Math.round((x0Init + 3) * 2); x02++) {
+          const x0C = x02 * 0.5;
+          if (x0C < -edgeTol - 2 || x0C + ncols * cwC > W + edgeTol + 2) continue;
+          let inSum = 0;
+          for (let k = 1; k < ncols; k++) {
+            const xi = Math.round(x0C + k * cwC);
+            if (xi >= 0 && xi < W) inSum += Math.min(vProf[xi], 0.50);
+          }
+          const xl = Math.round(x0C), xr = Math.round(x0C + ncols * cwC);
+          const outL = (xl >= 0 && xl < W) ? Math.min(vProf[xl], 0.35) : 0;
+          const outR = (xr >= 0 && xr < W) ? Math.min(vProf[xr], 0.35) : 0;
+          const sc = inSum / Math.max(1, ncols - 1) + 0.25 * (outL + outR);
+          if (sc > bestRx) { bestRx = sc; x0F = x0C; cwF = cwC; }
+        }
+      }
+
+      // Sub-pixel refinement of (y0, ch)
+      const xs0 = Math.max(0, Math.round(x0F) + 2);
+      const xs1 = Math.min(W, Math.round(x0F + ncols * cwF) - 2);
+      const invXs = 1 / Math.max(1, xs1 - xs0);
+      const hProf = new Float32Array(H);
+      for (let y = 0; y < H; y++) hProf[y] = (hInt[y * W1 + xs1] - hInt[y * W1 + xs0]) * invXs;
+
+      let bestRy = -1e9, y0F = y0Init, chF = cwF;
+      for (let ch4 = Math.floor(cwF * 0.96 * 4); ch4 <= Math.ceil(cwF * 1.04 * 4); ch4++) {
+        const chC = ch4 * 0.25;
+        for (let y02 = Math.round((y0Init - 3) * 2); y02 <= Math.round((y0Init + 3) * 2); y02++) {
+          const y0C = y02 * 0.5;
+          if (y0C < -edgeTol - 2 || y0C + nrows * chC > H + edgeTol + 2) continue;
+          let hSum = 0, hCnt = 0;
+          for (let r = 0; r < nrows; r++) {
+            const yi = Math.round(y0C + r * chC);
+            if (yi >= 0 && yi < H) { hSum += Math.min(hProf[yi], 0.55); hCnt++; }
+          }
+          const sc = hSum / Math.max(1, hCnt);
+          if (sc > bestRy) { bestRy = sc; y0F = y0C; chF = chC; }
+        }
+      }
+
+      // Post-refinement edge expansion
+      while (nrows < 12) {
+        const ryPrev = y0F - chF;
+        if (ryPrev >= -edgeTol && rowValid(Math.round(ryPrev), Math.round(x0F), Math.round(x0F + ncols * cwF), ncols, true, chF)) {
+          y0F = ryPrev;
+          nrows++;
+        } else break;
+      }
+      while (nrows < 12) {
+        const ryNext = y0F + nrows * chF;
+        if (ryNext + chF <= H + edgeTol && rowValid(Math.round(ryNext), Math.round(x0F), Math.round(x0F + ncols * cwF), ncols, false, chF)) {
+          nrows++;
+        } else break;
+      }
+
+      // Global candidate score with anti-2P midpoint penalty
+      const yS = Math.max(0, Math.round(y0F) + 2);
+      const yE = Math.min(H, Math.round(y0F + nrows * chF) - 2);
+      let avgV = 0, avgH = 0, midV = 0, midH = 0, avgDk = 0;
+      for (let k = 1; k < ncols; k++) avgV += Math.min(segV(Math.round(x0F + k * cwF), yS, yE), 0.55);
+      avgV /= Math.max(1, ncols - 1);
+      for (let r = 0; r < nrows; r++) {
+        const ry = Math.round(y0F + r * chF);
+        avgH += Math.min(segH(ry, xs0, xs1), 0.55);
+        midH += Math.min(segH(Math.round(y0F + (r + 0.5) * chF), xs0, xs1), 0.55);
+        avgDk += rectMean(dInt, xs0, ry + 2, xs1, ry + 6);
+      }
+      avgH /= nrows; midH /= nrows; avgDk /= nrows;
+      for (let k = 0; k < ncols; k++) midV += Math.min(segV(Math.round(x0F + (k + 0.5) * cwF), yS, yE), 0.55);
+      midV /= ncols;
+
+      const lineNet = (avgV + avgH) - 0.75 * (midV + midH);
+      const colPrior = ncols === 6 ? 1.08 : (ncols >= 4 && ncols <= 8 ? 1.0 : 0.90);
+      const totalSc = lineNet * (0.35 + 0.65 * avgDk) * Math.pow(ncols * nrows, 0.25) * colPrior;
+      return { score: totalSc, x0: Math.round(x0F), y0: Math.round(y0F), cw: cwF, ch: chF, ncols, nrows };
+    };
+
+    // 4. Coarse 3x2 junction map for each candidate P -> extract panels
+    const allPanels = [];
+    for (const P of candPeriods) {
+      const step = Math.max(3, Math.min(6, Math.floor(P / 12)));
+      const maxX = W - 3 * P + 2;
+      const maxY = H - 2 * P + 2;
+      if (maxX < -2 || maxY < -2) continue;
+
+      const nx = Math.floor(Math.max(0, maxX) / step) + 1;
+      const ny = Math.floor(Math.max(0, maxY) / step) + 1;
+      const scoreMap = new Float32Array(ny * nx);
+
+      for (let iy = 0; iy < ny; iy++) {
+        const y = iy * step;
+        const yEnd = Math.min(H, y + 2 * P);
+        const ySpan = Math.max(1, yEnd - y);
+        const dy0a = Math.min(H, y + 2), dy0b = Math.min(H, y + 6);
+        const dy1a = Math.min(H, y + P + 2), dy1b = Math.min(H, y + P + 6);
+        for (let ix = 0; ix < nx; ix++) {
+          const x = ix * step;
+          const xEnd = Math.min(W, x + 3 * P);
+          const vIn = 0.5 * (segV(x + P, y, yEnd) + segV(x + 2 * P, y, yEnd));
+          const vOut = 0.5 * (segV(x, y, yEnd) + segV(x + 3 * P, y, yEnd));
+          const vSc = Math.min(vIn + 0.35 * vOut, 0.85);
+          if (vSc <= 0.03) continue;
+          const hIn = 0.5 * (segH(y, x, xEnd) + segH(y + P, x, xEnd));
+          const hBot = segH(y + 2 * P, x, xEnd);
+          const hSc = Math.min(hIn + 0.35 * hBot, 0.85);
+          if (hSc <= 0.03) continue;
+          const dk0 = rectMean(dInt, x + 4, dy0a, x + 3 * P - 4, dy0b);
+          const dk1 = rectMean(dInt, x + 4, dy1a, x + 3 * P - 4, dy1b);
+          scoreMap[iy * nx + ix] = vSc * hSc * (0.20 + 0.80 * 0.5 * (dk0 + dk1));
+        }
+      }
+
+      for (let pk = 0; pk < maxPanels + 1; pk++) {
+        let bestIdx = -1, bestVal = 0.008;
+        for (let i = 0; i < scoreMap.length; i++) {
+          if (scoreMap[i] > bestVal) { bestVal = scoreMap[i]; bestIdx = i; }
+        }
+        if (bestIdx < 0) break;
+        const iy = Math.floor(bestIdx / nx), ix = bestIdx % nx;
+        const res = expandAndRefine(P, ix * step, iy * step, step);
+        if (res) {
+          allPanels.push(res);
+          const sx0 = Math.max(0, Math.floor((res.x0 - 2 * P) / step));
+          const sx1 = Math.min(nx, Math.floor((res.x0 + res.ncols * res.cw) / step) + 1);
+          const sy0 = Math.max(0, Math.floor((res.y0 - P) / step));
+          const sy1 = Math.min(ny, Math.floor((res.y0 + res.nrows * res.ch) / step) + 1);
+          for (let yy = sy0; yy < sy1; yy++) {
+            const ro = yy * nx;
+            for (let xx = sx0; xx < sx1; xx++) scoreMap[ro + xx] = 0;
+          }
+        } else {
+          const rad = Math.max(1, Math.floor((2 * P) / step));
+          for (let yy = Math.max(0, iy - rad); yy <= Math.min(ny - 1, iy + rad); yy++) {
+            const ro = yy * nx;
+            for (let xx = Math.max(0, ix - rad); xx <= Math.min(nx - 1, ix + rad); xx++) scoreMap[ro + xx] = 0;
+          }
+        }
+      }
+    }
+
+    if (!allPanels.length) {
+      const cwFb = W / 6;
+      return {
+        grids: [{ x0: 0, y0: 0, cw: cwFb, ch: cwFb, ncols: 6, nrows: Math.max(2, Math.floor(H / cwFb)) }],
+        gray,
+        sat,
+      };
+    }
+
+    allPanels.sort((a, b) => b.score - a.score);
+    const bestSc = allPanels[0].score;
+    const bestCw = allPanels[0].cw;
+    const selected = [];
+
+    const conflicts = (a, b) => {
+      const ax0 = a.x0, ay0 = a.y0, ax1 = a.x0 + a.ncols * a.cw, ay1 = a.y0 + a.nrows * a.ch;
+      const bx0 = b.x0, by0 = b.y0, bx1 = b.x0 + b.ncols * b.cw, by1 = b.y0 + b.nrows * b.ch;
+      const ix = Math.max(0, Math.min(ax1, bx1) - Math.max(ax0, bx0));
+      const iy = Math.max(0, Math.min(ay1, by1) - Math.max(ay0, by0));
+      const wMin = Math.max(1, Math.min(ax1 - ax0, bx1 - bx0));
+      if (ix > 0.40 * wMin) return true;
+      const areaMin = Math.max(1, Math.min((ax1 - ax0) * (ay1 - ay0), (bx1 - bx0) * (by1 - by0)));
+      return ix * iy > 0.12 * areaMin;
+    };
+
+    for (const p of allPanels) {
+      if (selected.length >= maxPanels) break;
+      if (selected.some((q) => conflicts(p, q))) continue;
+      if (selected.length && (p.score < bestSc * 0.50 || Math.abs(p.cw - bestCw) > bestCw * 0.10)) continue;
+      selected.push(p);
+    }
+    selected.sort((a, b) => a.x0 - b.x0);
+    return {
+      grids: selected.map(({ x0, y0, cw, ch, ncols, nrows }) => ({ x0, y0, cw, ch, ncols, nrows })),
+      gray,
+      sat,
+    };
+  }
+
   detectGrid(W, H, data, override = null) {
     if (override && override.x0 != null) {
       return {
@@ -68,168 +573,8 @@ export class RobRunScanner {
         nrows: override.nrows,
       };
     }
-
-    const gray = new Float32Array(W * H);
-    const sat = new Float32Array(W * H);
-    for (let i = 0, p = 0; i < W * H; i++, p += 4) {
-      const r = data[p], g = data[p + 1], b = data[p + 2];
-      gray[i] = (r + g + b) / 3;
-      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-      sat[i] = mx - mn;
-    }
-
-    // 1. Detect UI panel horizontal span from header bar (y = 6 .. min(44, H/4))
-    // Panel header is neutral warm-gray (g 34..92, sat < 22) plus white/anti-aliased title text (g >= 34, sat < 24)
-    const hy0 = Math.min(6, H - 1);
-    const hy1 = Math.max(hy0 + 4, Math.min(44, Math.floor(H / 4)));
-    const hRows = hy1 - hy0;
-    let pLeft = 0, pRight = W, maxRun = 0, curS = -1;
-    for (let x = 0; x <= W; x++) {
-      let ok = false;
-      if (x < W) {
-        let cnt = 0;
-        for (let y = hy0; y < hy1; y++) {
-          const idx = y * W + x;
-          const g = gray[idx], s = sat[idx];
-          if (g > 34 && s < 24) cnt++;
-        }
-        ok = cnt / hRows > 0.65;
-      }
-      if (ok && curS === -1) curS = x;
-      else if (!ok && curS !== -1) {
-        if (x - curS > maxRun) {
-          maxRun = x - curS;
-          pLeft = curS;
-          pRight = x;
-        }
-        curS = -1;
-      }
-    }
-    if (pRight - pLeft < W * 0.72) {
-      pLeft = 0;
-      pRight = W;
-    }
-
-    // 2. Vertical ridge profile inside [pLeft, pRight]
-    const ys0 = Math.floor(H * 0.18);
-    const ys1 = Math.floor(H * 0.88);
-    const ySpan = Math.max(1, ys1 - ys0);
-    const vRidge = new Float32Array(W);
-    for (let x = Math.max(5, pLeft + 3); x < Math.min(W - 5, pRight - 3); x++) {
-      let cR = 0, cL = 0, cRt = 0;
-      for (let y = ys0; y < ys1; y++) {
-        const rowOff = y * W;
-        const mid = gray[rowOff + x];
-        const sm = sat[rowOff + x];
-        if (sm < 14 && mid > 45 && mid < 80) {
-          const l = gray[rowOff + x - 4];
-          const r = gray[rowOff + x + 4];
-          if (mid > l + 3.5 && mid > r + 3.5) cR++;
-          if (mid > 46 && mid > r + 5 && Math.abs(mid - l) < 10) cL++;
-          if (mid > 46 && mid > l + 5 && Math.abs(mid - r) < 10) cRt++;
-        }
-      }
-      vRidge[x] = (cR + 0.35 * (cL + cRt)) / ySpan;
-    }
-    const vSm = new Float32Array(W);
-    for (let x = 1; x < W - 1; x++) {
-      vSm[x] = 0.25 * vRidge[x - 1] + 0.5 * vRidge[x] + 0.25 * vRidge[x + 1];
-    }
-
-    const ncols = override?.ncols ?? 6;
-    const panelW = pRight - pLeft;
-    const minCw = Math.max(36, (panelW * 0.76) / ncols);
-    const maxCw = (panelW * 0.97) / ncols;
-    let bestScoreX = -1e9, bestX0 = pLeft + 10, bestCw = panelW / ncols;
-
-    for (let cw2 = Math.floor(minCw * 2); cw2 <= Math.ceil(maxCw * 2); cw2++) {
-      const cw = cw2 / 2;
-      const maxX0 = Math.floor(pRight - ncols * cw - 3);
-      for (let x0 = pLeft + 4; x0 <= maxX0; x0++) {
-        const xEnd = Math.round(x0 + ncols * cw);
-        if (xEnd >= pRight - 2) continue;
-        let inner = 0;
-        for (let k = 1; k < ncols; k++) {
-          const xi = Math.round(x0 + k * cw);
-          inner += Math.min(vSm[xi], 0.45);
-        }
-        const outer = Math.min(vSm[x0], 0.35) + Math.min(vSm[xEnd], 0.35);
-        const symPen = -0.004 * Math.abs((x0 - pLeft) - (pRight - xEnd));
-        const sc = inner + 0.4 * outer + symPen;
-        if (sc > bestScoreX) {
-          bestScoreX = sc;
-          bestX0 = x0;
-          bestCw = cw;
-        }
-      }
-    }
-
-    // 3. Horizontal step-drop profile inside detected columns
-    const xg0 = Math.max(0, Math.floor(bestX0 + 4));
-    const xg1 = Math.min(W, Math.floor(bestX0 + ncols * bestCw - 4));
-    const xSpan = Math.max(1, xg1 - xg0);
-    const hScore = new Float32Array(H);
-    for (let y = 5; y < H - 5; y++) {
-      let cDrop = 0, cStep = 0;
-      const rAbove = (y - 4) * W;
-      const rMid = y * W;
-      const rBelow = (y + 3) * W;
-      for (let x = xg0; x < xg1; x++) {
-        const below = gray[rBelow + x];
-        if (below < 52) {
-          const mid = gray[rMid + x];
-          const sm = sat[rMid + x];
-          if (mid > below + 6 && sm < 16 && mid > 45 && mid < 80) cDrop++;
-          if (below < 50 && gray[rAbove + x] > below + 10) cStep++;
-        }
-      }
-      hScore[y] = (cDrop + 0.5 * cStep) / xSpan;
-    }
-    const hSm = new Float32Array(H);
-    for (let y = 1; y < H - 1; y++) {
-      hSm[y] = 0.25 * hScore[y - 1] + 0.5 * hScore[y] + 0.25 * hScore[y + 1];
-    }
-
-    const minCh = bestCw * 0.96;
-    const maxCh = bestCw * 1.04;
-    const minY0 = Math.max(6, Math.floor(bestCw * 0.5));
-    const maxY0 = Math.min(H - Math.floor(2 * bestCw), Math.floor(bestCw * 1.4));
-    let bestScoreY = -1e9, bestY0 = minY0, bestCh = bestCw, bestNr = 4;
-
-    const topSample = new Float32Array(xSpan * 4);
-    for (let ch2 = Math.floor(minCh * 2); ch2 <= Math.ceil(maxCh * 2); ch2++) {
-      const ch = ch2 / 2;
-      for (let y0 = minY0; y0 <= maxY0; y0++) {
-        const maxR = Math.min(10, Math.floor((H - 2 - y0) / ch));
-        if (maxR < 2) continue;
-        let nr = maxR;
-        while (nr > 2) {
-          const ry0 = Math.round(y0 + (nr - 1) * ch);
-          let t = 0;
-          for (let dy = 3; dy < 7 && ry0 + dy < H; dy++) {
-            const off = (ry0 + dy) * W;
-            for (let x = xg0; x < xg1; x++) topSample[t++] = gray[off + x];
-          }
-          const med = quickMedian(topSample, t);
-          if (med > 52) nr--;
-          else break;
-        }
-        let sumH = 0;
-        for (let k = 0; k < nr; k++) {
-          sumH += Math.min(hSm[Math.round(y0 + k * ch)], 0.55);
-        }
-        const sc = sumH / nr + 0.015 * nr;
-        if (sc > bestScoreY) {
-          bestScoreY = sc;
-          bestY0 = y0;
-          bestCh = ch;
-          bestNr = nr;
-        }
-      }
-    }
-
-    return { x0: bestX0, y0: bestY0, cw: bestCw, ch: bestCh, ncols, nrows: bestNr, gray, sat };
+    const { grids, gray, sat } = this.detectGrids(W, H, data, 1);
+    return { ...grids[0], gray, sat };
   }
 
   classifyRarity(W, H, data, px0, py0, px1, py1) {
@@ -285,10 +630,13 @@ export class RobRunScanner {
   }
 
   scoreCrop(srcCanvas, W, H, data, grid, c, r, wc, hc) {
-    const px0 = Math.round(grid.x0 + c * grid.cw) + 2;
-    const py0 = Math.round(grid.y0 + r * grid.ch) + 2;
-    const px1 = Math.round(grid.x0 + (c + wc) * grid.cw) - 2;
-    const py1 = Math.round(grid.y0 + (r + hc) * grid.ch) - 2;
+    const px0 = Math.max(0, Math.round(grid.x0 + c * grid.cw) + 2);
+    const py0 = Math.max(0, Math.round(grid.y0 + r * grid.ch) + 2);
+    const px1 = Math.min(W, Math.round(grid.x0 + (c + wc) * grid.cw) - 2);
+    const py1 = Math.min(H, Math.round(grid.y0 + (r + hc) * grid.ch) - 2);
+    if (px1 <= px0 + 2 || py1 <= py0 + 2) {
+      return { item: null, score: -9, rarity: "Common", hasBar: false, top5: [] };
+    }
     const rarity = this.classifyRarity(W, H, data, px0, py0, px1, py1);
 
     const tw = wc * this.T;
@@ -448,30 +796,13 @@ export class RobRunScanner {
     };
   }
 
-  scan(img, gridOverride = null) {
-    if (!this.ready) throw new Error("Scanner not initialized");
-    const { W, H, data, canvas } = this.imageToPixels(img);
-    const grid = this.detectGrid(W, H, data, gridOverride);
-
-    // Ensure gray/sat buffers exist even if gridOverride was used
-    let gray = grid.gray, sat = grid.sat;
-    if (!gray) {
-      gray = new Float32Array(W * H);
-      sat = new Float32Array(W * H);
-      for (let i = 0, p = 0; i < W * H; i++, p += 4) {
-        const r = data[p], g = data[p + 1], b = data[p + 2];
-        gray[i] = (r + g + b) / 3;
-        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-        sat[i] = mx - mn;
-      }
-    }
-
+  _scanPanel(canvas, W, H, data, gray, sat, grid) {
     const { x0, y0, cw, ch, ncols, nrows } = grid;
     const cellEmpty = Array.from({ length: nrows }, () => new Uint8Array(ncols));
+    const cellStd = Array.from({ length: nrows }, () => new Float32Array(ncols));
     const cellRar = Array.from({ length: nrows }, () => new Array(ncols).fill("Common"));
 
-    // 1. Per-cell empty + rarity detection
+    // 1. Per-cell empty + rarity detection (handles transparent walls & locked-X slots)
     for (let r = 0; r < nrows; r++) {
       for (let c = 0; c < ncols; c++) {
         const px0 = Math.round(x0 + c * cw);
@@ -497,7 +828,8 @@ export class RobRunScanner {
         const mean = sum / n3;
         const std = Math.sqrt(Math.max(0, sum2 / n3 - mean * mean));
         const meanSat = satSum / Math.max(1, n);
-        if (std < 8.0 && meanSat < 6.5) {
+        cellStd[r][c] = std;
+        if (n === 0 || std < 7.5 || (std < 10.0 && meanSat < 12.5)) {
           cellEmpty[r][c] = 1;
           cellRar[r][c] = "Empty";
         } else {
@@ -518,6 +850,7 @@ export class RobRunScanner {
         const sx = Math.round(x0 + (c + 1) * cw);
         const py0 = Math.max(0, Math.round(y0 + r * ch) + 3);
         const py1 = Math.min(H, Math.round(y0 + (r + 1) * ch) - 3);
+        if (py1 <= py0 || sx < 0 || sx >= W) { vStr[r][c] = 1; continue; }
         let allCnt = 0, topCnt = 0, tot = 0, topTot = 0;
         for (let y = py0; y < py1; y++) {
           const ro = y * W;
@@ -530,7 +863,7 @@ export class RobRunScanner {
           const xl = Math.max(0, sx - 4), xr = Math.min(W - 1, sx + 4);
           const fl = gray[ro + xl], fr = gray[ro + xr];
           const fs = 0.5 * (sat[ro + xl] + sat[ro + xr]);
-          const isR = ms < 15 && mg > 46 && mg < 78 && ((mg > fl + 2.5 && mg > fr + 2.5) || fs > ms + 7);
+          const isR = ms < 22 && mg > 38 && mg < 95 && ((mg > fl + 2.5 && mg > fr + 2.5) || fs > ms + 7);
           if (isR) {
             allCnt++;
             if (tot < 18) topCnt++;
@@ -550,6 +883,7 @@ export class RobRunScanner {
         const sy = Math.round(y0 + (r + 1) * ch);
         const px0 = Math.max(0, Math.round(x0 + c * cw) + 4);
         const px1 = Math.min(W, Math.round(x0 + (c + 1) * cw) - 4);
+        if (px1 <= px0 || sy < 0 || sy >= H) { hStr[r][c] = 1; continue; }
         let cnt = 0, tot = 0;
         for (let x = px0; x < px1; x++) {
           let above = 0, below = 0, mg = 0, ms = 255;
@@ -562,7 +896,7 @@ export class RobRunScanner {
             if (gray[idx] > mg) mg = gray[idx];
             if (sat[idx] < ms) ms = sat[idx];
           }
-          if (below < 50 && ((mg > below + 5 && ms < 16) || above > below + 9)) cnt++;
+          if (below < 60 && ((mg > below + 4.5 && ms < 22) || above > below + 9)) cnt++;
           tot++;
         }
         hStr[r][c] = cnt / Math.max(1, tot);
@@ -715,18 +1049,17 @@ export class RobRunScanner {
     });
 
     finalBoxes.sort((a, b) => a.r - b.r || a.c - b.c);
-
-    // Attach pixel boxes & unique slot ids
-    const slots = finalBoxes.map((b, idx) => ({
-      slotId: idx,
+    // Drop ghost transparent-wall empty slots (low local contrast + poor template match)
+    const cleanedBoxes = finalBoxes.filter((b) => !(b.wc === 1 && b.hc === 1 && cellStd[b.r][b.c] < 14 && b.score < 0.36));
+    return cleanedBoxes.map((b) => ({
       c: b.c,
       r: b.r,
       wc: b.wc,
       hc: b.hc,
-      px0: Math.round(x0 + b.c * cw) + 2,
-      py0: Math.round(y0 + b.r * ch) + 2,
-      px1: Math.round(x0 + (b.c + b.wc) * cw) - 2,
-      py1: Math.round(y0 + (b.r + b.hc) * ch) - 2,
+      px0: Math.max(1, Math.round(x0 + b.c * cw) + 2),
+      py0: Math.max(1, Math.round(y0 + b.r * ch) + 2),
+      px1: Math.min(W - 1, Math.round(x0 + (b.c + b.wc) * cw) - 2),
+      py1: Math.min(H - 1, Math.round(y0 + (b.r + b.hc) * ch) - 2),
       item: b.item,
       score: b.score,
       rarity: b.rarity,
@@ -734,11 +1067,52 @@ export class RobRunScanner {
       top5: b.top5,
       manual: false,
     }));
+  }
+
+  scan(img, gridOverride = null) {
+    if (!this.ready) throw new Error("Scanner not initialized");
+    const { W, H, data, canvas } = this.imageToPixels(img);
+
+    let grids, gray, sat;
+    if (gridOverride && gridOverride.x0 != null) {
+      grids = [{
+        x0: gridOverride.x0,
+        y0: gridOverride.y0,
+        cw: gridOverride.cw,
+        ch: gridOverride.ch ?? gridOverride.cw,
+        ncols: gridOverride.ncols ?? 6,
+        nrows: gridOverride.nrows,
+      }];
+      gray = new Float32Array(W * H);
+      sat = new Float32Array(W * H);
+      for (let i = 0, p = 0; i < W * H; i++, p += 4) {
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        gray[i] = (r + g + b) / 3;
+        const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+        const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+        sat[i] = mx - mn;
+      }
+    } else {
+      const det = this.detectGrids(W, H, data, 2);
+      grids = det.grids;
+      gray = det.gray;
+      sat = det.sat;
+    }
+
+    const slots = [];
+    for (const g of grids) {
+      const panelSlots = this._scanPanel(canvas, W, H, data, gray, sat, g);
+      for (const s of panelSlots) {
+        s.slotId = slots.length;
+        slots.push(s);
+      }
+    }
 
     return {
       width: W,
       height: H,
-      grid: { x0, y0, cw, ch, ncols, nrows },
+      grid: grids[0],
+      grids,
       slots,
     };
   }

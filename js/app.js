@@ -1,5 +1,5 @@
 import { I18N, formatMoney, formatColFull } from "./i18n.js?v=20261129b";
-import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261129b";
+import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261129c";
 import { VehicleWorkbench } from "./vehicles.js?v=20261129b";
 import { HarvestTimer } from "./harvest-timer.js?v=20261129b";
 
