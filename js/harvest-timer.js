@@ -1,16 +1,117 @@
-// Warm Harvest Reminder Timer for Rob Run (Grow Room + Custom Cycles)
-// 100% client-side Web Audio synthesis — gentle, musical, non-intrusive tones.
+// Multi-Station Warm Base Timer Hub for Rob Run (Build 4055)
+// Grow Room · Chem Lab (Reactor & Freezer) · Cargo Boxes · Contraband · Custom/Raid
+// 100% client-side Web Audio synthesis — gentle, warm, musical reminder tones.
 
-const STORAGE_KEY = "rr_harvest_timer_v1";
+const STORAGE_KEY = "rr_base_timers_v2";
+const LEGACY_KEY = "rr_harvest_timer_v1";
 
 const SOUND_LIST = [
-  { id: "marimba",  en: "Warm Marimba",     de: "Warme Marimba" },
-  { id: "rhodes",   en: "Soft E-Piano",     de: "E-Piano Akkord" },
-  { id: "windchime",en: "Wind Chimes",      de: "Sanftes Windspiel" },
-  { id: "kalimba",  en: "Kalimba Pluck",    de: "Kalimba" },
-  { id: "glow",     en: "Warm Singing Bowl",de: "Sanfter Gong" },
-  { id: "mute",     en: "Silent (Visual)",  de: "Lautlos (nur visuell)" },
+  { id: "marimba",   en: "Warm Marimba",      de: "Warme Marimba" },
+  { id: "rhodes",    en: "Soft E-Piano",      de: "E-Piano Akkord" },
+  { id: "windchime", en: "Wind Chimes",       de: "Sanftes Windspiel" },
+  { id: "kalimba",   en: "Kalimba Pluck",     de: "Kalimba" },
+  { id: "glow",      en: "Warm Singing Bowl", de: "Sanfter Gong" },
+  { id: "mute",      en: "Silent (Visual)",   de: "Lautlos (nur visuell)" },
 ];
+
+// Station definitions — exact Rob Run Build 4055 game-code timings
+const STATIONS = [
+  {
+    id: "grow",
+    icon: "🌿",
+    accent: "#2ed46a",
+    nameKey: "htStGrow",
+    readyKey: "htReadyGrow",
+    doneKey: "htDoneGrow",
+    baseMin: 60,
+    upgrades: [
+      { key: "fan",  pct: 12, labelKey: "htFan" },
+      { key: "pump", pct: 14, labelKey: "htPump" },
+      { key: "uv",   pct: 24, labelKey: "htUv" },
+    ],
+  },
+  {
+    id: "reactor",
+    icon: "⚗️",
+    accent: "#38bdf8",
+    nameKey: "htStReactor",
+    readyKey: "htReadyReactor",
+    doneKey: "htDoneReactor",
+    tiers: [
+      { id: "unc",  min: 60,   labelKey: "htTierUnc" },
+      { id: "epic", min: 53,   labelKey: "htTierEpic" },
+      { id: "leg",  min: 44.9, labelKey: "htTierLeg" },
+    ],
+    defaultTier: "unc",
+    upgrades: [
+      { key: "distLab", pct: 20, labelKey: "htDistLab" },
+    ],
+  },
+  {
+    id: "freezer",
+    icon: "❄️",
+    accent: "#60a5fa",
+    nameKey: "htStFreezer",
+    readyKey: "htReadyFreezer",
+    doneKey: "htDoneFreezer",
+    baseMin: 60,
+    upgrades: [
+      { key: "evap",    pct: 11.7, labelKey: "htEvap" },
+      { key: "refrig",  pct: 13,   labelKey: "htRefrig" },
+      { key: "distLab", pct: 20,   labelKey: "htDistLab" },
+    ],
+  },
+  {
+    id: "boxes",
+    icon: "📦",
+    accent: "#e6b134",
+    nameKey: "htStBoxes",
+    readyKey: "htReadyBoxes",
+    doneKey: "htDoneBoxes",
+    tiers: [
+      { id: "crate", min: 30, labelKey: "htBoxCrate" },
+      { id: "col",   min: 15, labelKey: "htBoxCol" },
+      { id: "safe",  min: 60, labelKey: "htBoxSafe" },
+    ],
+    defaultTier: "crate",
+    upgrades: [
+      { key: "locksmith", pct: 20, labelKey: "htLocksmith" },
+      { key: "saw",       pct: 20, labelKey: "htSaw" },
+    ],
+  },
+  {
+    id: "contraband",
+    icon: "🏷️",
+    accent: "#c084fc",
+    nameKey: "htStContraband",
+    readyKey: "htReadyContraband",
+    doneKey: "htDoneContraband",
+    baseMin: 30,
+    upgrades: [
+      { key: "lblUnc", pct: 15, labelKey: "htLblUnc" },
+      { key: "lblLeg", pct: 25, labelKey: "htLblLeg" },
+    ],
+  },
+  {
+    id: "custom",
+    icon: "⏱️",
+    accent: "#f59e0b",
+    nameKey: "htStCustom",
+    readyKey: "htReadyCustom",
+    doneKey: "htDoneCustom",
+    baseMin: 8,
+    isCustom: true,
+    presets: [
+      { min: 4,  label: "4m" },
+      { min: 8,  label: "8m" },
+      { min: 15, label: "15m" },
+      { min: 30, label: "30m" },
+      { min: 60, label: "60m" },
+    ],
+  },
+];
+
+const STATION_MAP = Object.fromEntries(STATIONS.map((s) => [s.id, s]));
 
 export class HarvestTimer {
   constructor(mountEl, getLang, getDict) {
@@ -19,8 +120,8 @@ export class HarvestTimer {
     this.getDict = getDict;
     this.audioCtx = null;
     this.open = false;
+    this.expandedId = null;
     this.tickHandle = null;
-    this.lastRepeatAt = 0;
     this.baseTitle = document.title;
 
     this.state = this._loadState();
@@ -29,19 +130,31 @@ export class HarvestTimer {
     this._startLoop();
   }
 
-  _defaultState() {
+  _defaultStationState(st) {
+    const upg = {};
+    if (st.upgrades) st.upgrades.forEach((u) => { upg[u.key] = false; });
     return {
-      fan: false,       // +12% speed
-      pump: false,      // +14% speed
-      uv: false,        // +24% speed
-      customMin: null,  // optional manual minutes override
+      tier: st.defaultTier || null,
+      upgrades: upg,
+      customMin: st.isCustom ? st.baseMin : null,
+      customName: "",
+      sound: "default", // "default" or any SOUND_LIST id
+      endTime: null,
+      durationMs: Math.round(st.baseMin || 30) * 60 * 1000,
+      alerted: false,
+      lastRepeatAt: 0,
+    };
+  }
+
+  _defaultState() {
+    const timers = {};
+    STATIONS.forEach((st) => { timers[st.id] = this._defaultStationState(st); });
+    return {
       sound: "marimba",
       volume: 0.55,
-      repeat: false,    // gentle repeat every 2 min while ready
-      notify: false,    // Browser Notification API
-      endTime: null,    // epoch ms when harvest is ready
-      durationMs: 60 * 60 * 1000,
-      alerted: false,
+      repeat: false,
+      notify: false,
+      timers,
     };
   }
 
@@ -49,8 +162,42 @@ export class HarvestTimer {
     const def = this._defaultState();
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-      if (!raw || typeof raw !== "object") return def;
-      return { ...def, ...raw };
+      if (raw && typeof raw === "object" && raw.timers) {
+        const merged = {
+          sound: raw.sound || def.sound,
+          volume: typeof raw.volume === "number" ? raw.volume : def.volume,
+          repeat: Boolean(raw.repeat),
+          notify: Boolean(raw.notify),
+          timers: {},
+        };
+        STATIONS.forEach((st) => {
+          const base = this._defaultStationState(st);
+          const saved = raw.timers[st.id] || {};
+          merged.timers[st.id] = {
+            ...base,
+            ...saved,
+            upgrades: { ...base.upgrades, ...(saved.upgrades || {}) },
+          };
+        });
+        return merged;
+      }
+
+      // Seamless migration from v1 single Grow Room timer
+      const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
+      if (legacy && typeof legacy === "object") {
+        def.sound = legacy.sound || def.sound;
+        def.volume = typeof legacy.volume === "number" ? legacy.volume : def.volume;
+        def.repeat = Boolean(legacy.repeat);
+        def.notify = Boolean(legacy.notify);
+        def.timers.grow.upgrades.fan = Boolean(legacy.fan);
+        def.timers.grow.upgrades.pump = Boolean(legacy.pump);
+        def.timers.grow.upgrades.uv = Boolean(legacy.uv);
+        def.timers.grow.customMin = legacy.customMin != null ? legacy.customMin : null;
+        def.timers.grow.endTime = legacy.endTime || null;
+        def.timers.grow.durationMs = legacy.durationMs || 3600000;
+        def.timers.grow.alerted = Boolean(legacy.alerted);
+      }
+      return def;
     } catch {
       return def;
     }
@@ -62,13 +209,45 @@ export class HarvestTimer {
     } catch {}
   }
 
-  getCycleSeconds() {
-    if (this.state.customMin != null && this.state.customMin > 0) {
-      return Math.round(this.state.customMin * 60);
+  getCycleSeconds(stationId) {
+    const st = STATION_MAP[stationId];
+    const ts = this.state.timers[stationId];
+    if (!st || !ts) return 1800;
+
+    if (ts.customMin != null && ts.customMin > 0) {
+      return Math.round(ts.customMin * 60);
     }
-    const speedPct = (this.state.fan ? 12 : 0) + (this.state.pump ? 14 : 0) + (this.state.uv ? 24 : 0);
-    // Build 4055: additive speed reductions off 60 min (50% total -> 30 min)
-    return Math.round(60 * 60 * (1 - speedPct / 100));
+
+    let baseMin = st.baseMin || 30;
+    if (st.tiers) {
+      const found = st.tiers.find((t) => t.id === ts.tier) || st.tiers[0];
+      baseMin = found.min;
+    }
+
+    let speedPct = 0;
+    if (st.upgrades) {
+      st.upgrades.forEach((u) => {
+        if (ts.upgrades && ts.upgrades[u.key]) speedPct += u.pct;
+      });
+    }
+    const clampedPct = Math.min(85, Math.max(0, speedPct));
+    return Math.max(5, Math.round(baseMin * 60 * (1 - clampedPct / 100)));
+  }
+
+  getEffectiveSound(stationId) {
+    const ts = this.state.timers[stationId];
+    if (ts && ts.sound && ts.sound !== "default") return ts.sound;
+    return this.state.sound;
+  }
+
+  getStationDisplayName(stationId) {
+    const st = STATION_MAP[stationId];
+    const ts = this.state.timers[stationId];
+    const dict = this.getDict();
+    if (st.isCustom && ts.customName && ts.customName.trim()) {
+      return ts.customName.trim();
+    }
+    return dict[st.nameKey] || st.id;
   }
 
   _ensureAudio() {
@@ -148,34 +327,40 @@ export class HarvestTimer {
     }
   }
 
-  _sendDesktopNotification() {
+  _sendDesktopNotification(stationId) {
     if (!this.state.notify || typeof Notification === "undefined") return;
     if (Notification.permission !== "granted") return;
+    const st = STATION_MAP[stationId];
     const dict = this.getDict();
+    const label = this.getStationDisplayName(stationId);
     try {
-      new Notification(dict.htNotifTitle, {
-        body: dict.htNotifBody,
+      new Notification(`${st.icon} Rob Run — ${label}`, {
+        body: dict.htNotifGenericBody,
         icon: "./favicon.png",
         silent: true,
       });
     } catch {}
   }
 
-  startOrRestart() {
+  startOrRestart(stationId) {
+    const ts = this.state.timers[stationId];
+    if (!ts) return;
     this._ensureAudio(); // unlock audio on user gesture
-    const durMs = this.getCycleSeconds() * 1000;
-    this.state.durationMs = durMs;
-    this.state.endTime = Date.now() + durMs;
-    this.state.alerted = false;
-    this.lastRepeatAt = 0;
+    const durMs = this.getCycleSeconds(stationId) * 1000;
+    ts.durationMs = durMs;
+    ts.endTime = Date.now() + durMs;
+    ts.alerted = false;
+    ts.lastRepeatAt = 0;
     this._saveState();
     this._syncUI();
   }
 
-  stop() {
-    this.state.endTime = null;
-    this.state.alerted = false;
-    this.lastRepeatAt = 0;
+  stop(stationId) {
+    const ts = this.state.timers[stationId];
+    if (!ts) return;
+    ts.endTime = null;
+    ts.alerted = false;
+    ts.lastRepeatAt = 0;
     this._saveState();
     this._syncUI();
   }
@@ -194,56 +379,101 @@ export class HarvestTimer {
 
   _renderShell() {
     if (!this.mount) return;
+
+    const cardsHtml = STATIONS.map((st) => {
+      const tierHtml = st.tiers
+        ? `<div class="ht-cfg-group">
+             <div class="ht-cfg-lbl" data-i18n-tier="${st.id}"></div>
+             <div class="ht-tier-row">
+               ${st.tiers.map((t) => `<button type="button" class="ht-tier-btn" data-st="${st.id}" data-tier="${t.id}"></button>`).join("")}
+             </div>
+           </div>`
+        : "";
+
+      const upgHtml = st.upgrades && st.upgrades.length
+        ? `<div class="ht-cfg-group">
+             <div class="ht-cfg-lbl" data-i18n-upg="${st.id}"></div>
+             <div class="ht-upgrades cols-${Math.min(3, st.upgrades.length)}">
+               ${st.upgrades.map((u) => `<button type="button" class="ht-upg-btn" data-st="${st.id}" data-upg="${u.key}"></button>`).join("")}
+             </div>
+           </div>`
+        : "";
+
+      const customNameHtml = st.isCustom
+        ? `<div class="ht-cfg-inline">
+             <span class="ht-cfg-lbl" data-i18n-cname="${st.id}"></span>
+             <input type="text" class="ht-name-input" data-st="${st.id}" maxlength="22" />
+           </div>`
+        : "";
+
+      const presetsHtml = st.isCustom
+        ? st.presets.map((p) => `<button type="button" class="ht-preset-chip" data-st="${st.id}" data-preset-min="${p.min}">${p.label}</button>`).join("")
+        : `<button type="button" class="ht-preset-chip" data-st="${st.id}" data-preset-min="">Auto</button>`;
+
+      return `
+        <div class="ht-card" data-card="${st.id}" style="--st-accent: ${st.accent}">
+          <div class="ht-card-main">
+            <div class="ht-card-info" data-toggle-cfg="${st.id}">
+              <span class="ht-card-icon" aria-hidden="true">${st.icon}</span>
+              <div class="ht-card-text">
+                <div class="ht-card-name" data-st-name="${st.id}"></div>
+                <div class="ht-card-sub" data-st-sub="${st.id}"></div>
+              </div>
+            </div>
+            <div class="ht-card-right">
+              <span class="ht-card-time" data-st-time="${st.id}">00:00</span>
+              <button type="button" class="ht-card-act" data-act="${st.id}"></button>
+              <button type="button" class="ht-card-stop hidden" data-stop="${st.id}" title="Stop">■</button>
+              <button type="button" class="ht-card-cfg-btn" data-toggle-cfg="${st.id}" aria-label="Settings">⚙</button>
+            </div>
+          </div>
+          <div class="ht-card-bar"><i data-st-bar="${st.id}"></i></div>
+          <div class="ht-card-cfg hidden" data-cfg="${st.id}">
+            ${customNameHtml}
+            ${tierHtml}
+            ${upgHtml}
+            <div class="ht-cfg-inline">
+              <span class="ht-cfg-lbl" data-i18n-manual="${st.id}"></span>
+              <div class="ht-custom-inputs">
+                <input class="ht-min-input" data-min-input="${st.id}" type="number" min="1" max="240" step="1" placeholder="—" />
+                <span class="ht-min-unit">min</span>
+                ${presetsHtml}
+              </div>
+            </div>
+            <div class="ht-cfg-inline">
+              <span class="ht-cfg-lbl" data-i18n-stsound="${st.id}"></span>
+              <div class="ht-st-sound-wrap">
+                <select class="ht-st-sound-sel" data-st-sound="${st.id}"></select>
+                <button type="button" class="ht-mini-play" data-st-play="${st.id}" title="Test">▶</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
     this.mount.innerHTML = `
       <div class="ht-wrap">
         <button type="button" id="ht-pill" class="ht-pill" aria-expanded="false" aria-haspopup="dialog">
-          <span class="ht-leaf" aria-hidden="true">🌿</span>
+          <span id="ht-pill-icon" class="ht-leaf" aria-hidden="true">⏱️</span>
           <span id="ht-pill-label" class="ht-pill-label"></span>
+          <span id="ht-pill-extra" class="ht-pill-extra hidden"></span>
           <span class="ht-pill-bar"><i id="ht-pill-fill"></i></span>
         </button>
         <button type="button" id="ht-quick-harvest" class="ht-quick-btn hidden"></button>
 
-        <div id="ht-popover" class="ht-popover hidden" role="dialog" aria-label="Harvest Timer">
+        <div id="ht-popover" class="ht-popover hidden" role="dialog" aria-label="Base Timers">
           <div class="ht-pop-head">
             <div class="ht-pop-title">
-              <span>🌿</span>
+              <span>⏱️</span>
               <strong id="ht-title"></strong>
+              <span id="ht-active-badge" class="ht-active-badge hidden"></span>
             </div>
             <button type="button" id="ht-close" class="ht-close-btn" aria-label="Close">✕</button>
           </div>
 
-          <div class="ht-display">
-            <div id="ht-clock" class="ht-clock">60:00</div>
-            <div id="ht-sub" class="ht-sub"></div>
-            <div class="ht-bar-track"><div id="ht-bar-fill" class="ht-bar-fill"></div></div>
-          </div>
-
-          <div class="ht-actions">
-            <button type="button" id="ht-main-btn" class="btn btn-primary ht-main-btn"></button>
-            <button type="button" id="ht-stop-btn" class="btn btn-ghost btn-xs hidden"></button>
-          </div>
-
-          <div class="ht-section">
-            <div class="ht-sec-head">
-              <span id="ht-upgrades-lbl"></span>
-              <span id="ht-cycle-badge" class="ht-cycle-badge"></span>
-            </div>
-            <div class="ht-upgrades">
-              <button type="button" class="ht-upg-btn" data-upg="fan"></button>
-              <button type="button" class="ht-upg-btn" data-upg="pump"></button>
-              <button type="button" class="ht-upg-btn" data-upg="uv"></button>
-            </div>
-            <div class="ht-custom-row">
-              <span id="ht-custom-lbl"></span>
-              <div class="ht-custom-inputs">
-                <input id="ht-custom-min" type="number" min="1" max="240" step="1" placeholder="—" />
-                <span class="ht-min-unit">min</span>
-                <button type="button" class="ht-preset-chip" data-preset-min="18">18m</button>
-                <button type="button" class="ht-preset-chip" data-preset-min="30">30m</button>
-                <button type="button" class="ht-preset-chip" data-preset-min="45">45m</button>
-                <button type="button" class="ht-preset-chip" data-preset-min="">Auto</button>
-              </div>
-            </div>
+          <div class="ht-cards-list">
+            ${cardsHtml}
           </div>
 
           <div class="ht-section">
@@ -273,21 +503,15 @@ export class HarvestTimer {
 
     this.els = {
       pill: this.mount.querySelector("#ht-pill"),
+      pillIcon: this.mount.querySelector("#ht-pill-icon"),
       pillLabel: this.mount.querySelector("#ht-pill-label"),
+      pillExtra: this.mount.querySelector("#ht-pill-extra"),
       pillFill: this.mount.querySelector("#ht-pill-fill"),
       quickBtn: this.mount.querySelector("#ht-quick-harvest"),
       pop: this.mount.querySelector("#ht-popover"),
       title: this.mount.querySelector("#ht-title"),
+      activeBadge: this.mount.querySelector("#ht-active-badge"),
       closeBtn: this.mount.querySelector("#ht-close"),
-      clock: this.mount.querySelector("#ht-clock"),
-      sub: this.mount.querySelector("#ht-sub"),
-      barFill: this.mount.querySelector("#ht-bar-fill"),
-      mainBtn: this.mount.querySelector("#ht-main-btn"),
-      stopBtn: this.mount.querySelector("#ht-stop-btn"),
-      upgradesLbl: this.mount.querySelector("#ht-upgrades-lbl"),
-      cycleBadge: this.mount.querySelector("#ht-cycle-badge"),
-      customLbl: this.mount.querySelector("#ht-custom-lbl"),
-      customInput: this.mount.querySelector("#ht-custom-min"),
       soundLbl: this.mount.querySelector("#ht-sound-lbl"),
       soundSelect: this.mount.querySelector("#ht-sound-select"),
       testBtn: this.mount.querySelector("#ht-test-btn"),
@@ -299,6 +523,24 @@ export class HarvestTimer {
       notifyLbl: this.mount.querySelector("#ht-notify-lbl"),
     };
 
+    this.cardEls = {};
+    STATIONS.forEach((st) => {
+      this.cardEls[st.id] = {
+        card: this.mount.querySelector(`[data-card="${st.id}"]`),
+        name: this.mount.querySelector(`[data-st-name="${st.id}"]`),
+        sub: this.mount.querySelector(`[data-st-sub="${st.id}"]`),
+        time: this.mount.querySelector(`[data-st-time="${st.id}"]`),
+        act: this.mount.querySelector(`[data-act="${st.id}"]`),
+        stop: this.mount.querySelector(`[data-stop="${st.id}"]`),
+        bar: this.mount.querySelector(`[data-st-bar="${st.id}"]`),
+        cfg: this.mount.querySelector(`[data-cfg="${st.id}"]`),
+        cfgBtn: this.mount.querySelector(`.ht-card-cfg-btn[data-toggle-cfg="${st.id}"]`),
+        minInput: this.mount.querySelector(`[data-min-input="${st.id}"]`),
+        nameInput: this.mount.querySelector(`.ht-name-input[data-st="${st.id}"]`),
+        soundSel: this.mount.querySelector(`[data-st-sound="${st.id}"]`),
+      };
+    });
+
     this.applyLanguage();
   }
 
@@ -307,130 +549,273 @@ export class HarvestTimer {
     const lang = this.getLang();
     const dict = this.getDict();
 
-    this.els.title.textContent = dict.htTitle;
-    this.els.stopBtn.textContent = dict.htStop;
-    this.els.upgradesLbl.textContent = dict.htUpgradesLbl;
-    this.els.customLbl.textContent = dict.htCustomLbl;
+    this.els.title.textContent = dict.htHubTitle;
     this.els.soundLbl.textContent = dict.htSoundLbl;
     this.els.testBtn.textContent = `▶ ${dict.htTest}`;
     this.els.repeatLbl.textContent = dict.htRepeat;
     this.els.notifyLbl.textContent = dict.htNotify;
-    this.els.quickBtn.textContent = `${dict.htHarvestedBtn} ↻`;
 
-    // Upgrade button labels
-    const upgLabels = {
-      fan: `${dict.htFan} (+12%)`,
-      pump: `${dict.htPump} (+14%)`,
-      uv: `${dict.htUv} (+24%)`,
-    };
-    this.mount.querySelectorAll(".ht-upg-btn").forEach((b) => {
-      b.textContent = upgLabels[b.dataset.upg];
-    });
-
-    // Sound dropdown
+    // Global sound dropdown
     this.els.soundSelect.innerHTML = SOUND_LIST.map((s) =>
       `<option value="${s.id}"${s.id === this.state.sound ? " selected" : ""}>${s[lang] || s.en}</option>`
     ).join("");
+
+    // Per-station labels, upgrades, tiers, sound dropdowns
+    STATIONS.forEach((st) => {
+      const ts = this.state.timers[st.id];
+      const ce = this.cardEls[st.id];
+
+      const tierLbl = this.mount.querySelector(`[data-i18n-tier="${st.id}"]`);
+      if (tierLbl) tierLbl.textContent = st.id === "boxes" ? dict.htBoxTypeLbl : dict.htTierLbl;
+
+      const upgLbl = this.mount.querySelector(`[data-i18n-upg="${st.id}"]`);
+      if (upgLbl) upgLbl.textContent = dict.htUpgradesShort;
+
+      const manLbl = this.mount.querySelector(`[data-i18n-manual="${st.id}"]`);
+      if (manLbl) manLbl.textContent = st.isCustom ? dict.htDurationLbl : dict.htCustomLbl;
+
+      const cnameLbl = this.mount.querySelector(`[data-i18n-cname="${st.id}"]`);
+      if (cnameLbl) cnameLbl.textContent = dict.htNameLbl;
+
+      const sndLbl = this.mount.querySelector(`[data-i18n-stsound="${st.id}"]`);
+      if (sndLbl) sndLbl.textContent = dict.htStationSoundLbl;
+
+      if (ce.nameInput) {
+        ce.nameInput.placeholder = dict.htCustomNamePh;
+        ce.nameInput.value = ts.customName || "";
+      }
+
+      if (st.tiers) {
+        st.tiers.forEach((t) => {
+          const b = this.mount.querySelector(`.ht-tier-btn[data-st="${st.id}"][data-tier="${t.id}"]`);
+          if (b) b.textContent = `${dict[t.labelKey]} (${t.min}m)`;
+        });
+      }
+
+      if (st.upgrades) {
+        st.upgrades.forEach((u) => {
+          const b = this.mount.querySelector(`.ht-upg-btn[data-st="${st.id}"][data-upg="${u.key}"]`);
+          if (b) b.textContent = `${dict[u.labelKey]} (+${u.pct}%)`;
+        });
+      }
+
+      if (ce.soundSel) {
+        ce.soundSel.innerHTML = `<option value="default"${ts.sound === "default" ? " selected" : ""}>${dict.htSoundDefault}</option>` +
+          SOUND_LIST.map((s) =>
+            `<option value="${s.id}"${ts.sound === s.id ? " selected" : ""}>${s[lang] || s.en}</option>`
+          ).join("");
+      }
+
+      if (ce.minInput) {
+        ce.minInput.value = ts.customMin != null ? String(ts.customMin) : "";
+      }
+    });
 
     this.els.volSlider.value = String(Math.round((this.state.volume || 0.55) * 100));
     this.els.volPct.textContent = `${Math.round((this.state.volume || 0.55) * 100)}%`;
     this.els.repeatChk.checked = Boolean(this.state.repeat);
     this.els.notifyChk.checked = Boolean(this.state.notify);
-    this.els.customInput.value = this.state.customMin != null ? String(this.state.customMin) : "";
 
     this._syncUI();
+  }
+
+  _getConfigSummary(stationId) {
+    const st = STATION_MAP[stationId];
+    const ts = this.state.timers[stationId];
+    const dict = this.getDict();
+
+    if (st.isCustom) {
+      return `${dict.htCycle}: ${this._formatMMSS(this.getCycleSeconds(stationId))}`;
+    }
+    if (ts.customMin != null && ts.customMin > 0) {
+      return `${dict.htManualShort} · ${ts.customMin}m`;
+    }
+    const parts = [];
+    if (st.tiers) {
+      const t = st.tiers.find((x) => x.id === ts.tier) || st.tiers[0];
+      parts.push(dict[t.labelKey]);
+    }
+    if (st.upgrades) {
+      const activePct = st.upgrades.reduce((acc, u) => acc + (ts.upgrades[u.key] ? u.pct : 0), 0);
+      if (activePct > 0) parts.push(`+${Math.round(activePct * 10) / 10}%`);
+    }
+    return parts.length ? parts.join(" · ") : dict.htBaseSpeed;
   }
 
   _syncUI() {
     if (!this.els) return;
     const dict = this.getDict();
     const now = Date.now();
-    const cycleSec = this.getCycleSeconds();
 
-    // Upgrade button active states
-    this.mount.querySelectorAll(".ht-upg-btn").forEach((b) => {
-      const active = this.state.customMin == null && Boolean(this.state[b.dataset.upg]);
-      b.classList.toggle("active", active);
+    const runningList = [];
+    const readyList = [];
+    let stateDirty = false;
+    let soundPlayedThisTick = false;
+
+    STATIONS.forEach((st) => {
+      const ts = this.state.timers[st.id];
+      const ce = this.cardEls[st.id];
+      const cycleSec = this.getCycleSeconds(st.id);
+
+      ce.name.textContent = this.getStationDisplayName(st.id);
+
+      // Config drawer active states
+      const isExpanded = this.expandedId === st.id;
+      ce.cfg.classList.toggle("hidden", !isExpanded);
+      ce.cfgBtn.classList.toggle("active", isExpanded);
+
+      if (st.tiers) {
+        st.tiers.forEach((t) => {
+          const b = this.mount.querySelector(`.ht-tier-btn[data-st="${st.id}"][data-tier="${t.id}"]`);
+          if (b) b.classList.toggle("active", ts.customMin == null && ts.tier === t.id);
+        });
+      }
+      if (st.upgrades) {
+        st.upgrades.forEach((u) => {
+          const b = this.mount.querySelector(`.ht-upg-btn[data-st="${st.id}"][data-upg="${u.key}"]`);
+          if (b) b.classList.toggle("active", ts.customMin == null && Boolean(ts.upgrades[u.key]));
+        });
+      }
+
+      if (!ts.endTime) {
+        // IDLE
+        ce.card.classList.remove("running", "ready");
+        ce.time.textContent = this._formatMMSS(cycleSec);
+        ce.sub.textContent = this._getConfigSummary(st.id);
+        ce.bar.style.width = "0%";
+        ce.act.textContent = dict.htStartShort;
+        ce.act.classList.remove("is-ready", "is-running");
+        ce.stop.classList.add("hidden");
+        return;
+      }
+
+      const remMs = ts.endTime - now;
+      const durMs = Math.max(1000, ts.durationMs || cycleSec * 1000);
+      const pct = Math.min(100, Math.max(0, ((durMs - remMs) / durMs) * 100));
+
+      if (remMs > 0) {
+        // RUNNING
+        const mmss = this._formatMMSS(remMs / 1000);
+        ce.card.classList.add("running");
+        ce.card.classList.remove("ready");
+        ce.time.textContent = mmss;
+        ce.sub.textContent = `${dict.htReadyAt} ${this._formatClock(ts.endTime)}`;
+        ce.bar.style.width = `${pct.toFixed(1)}%`;
+        ce.act.textContent = "↻";
+        ce.act.title = dict.htRestartTitle;
+        ce.act.classList.remove("is-ready");
+        ce.act.classList.add("is-running");
+        ce.stop.classList.remove("hidden");
+        runningList.push({ st, ts, remMs, pct, mmss });
+      } else {
+        // READY!
+        ce.card.classList.remove("running");
+        ce.card.classList.add("ready");
+        ce.time.textContent = "00:00";
+        const overMin = Math.floor(Math.abs(remMs) / 60000);
+        ce.sub.textContent = overMin > 0
+          ? `${dict[st.readyKey]} (+${overMin}m)`
+          : dict[st.readyKey];
+        ce.bar.style.width = "100%";
+        ce.act.textContent = `${dict[st.doneKey]} ↻`;
+        ce.act.title = dict[st.doneKey];
+        ce.act.classList.add("is-ready");
+        ce.act.classList.remove("is-running");
+        ce.stop.classList.remove("hidden");
+        readyList.push({ st, ts, remMs });
+
+        if (!ts.alerted) {
+          ts.alerted = true;
+          ts.lastRepeatAt = now;
+          stateDirty = true;
+          if (!soundPlayedThisTick) {
+            this.playChime(this.getEffectiveSound(st.id));
+            soundPlayedThisTick = true;
+          }
+          this._sendDesktopNotification(st.id);
+        } else if (this.state.repeat && (now - (ts.lastRepeatAt || 0)) >= 120000) {
+          ts.lastRepeatAt = now;
+          stateDirty = true;
+          if (!soundPlayedThisTick) {
+            this.playChime(this.getEffectiveSound(st.id));
+            soundPlayedThisTick = true;
+          }
+        }
+      }
     });
-    this.els.cycleBadge.textContent = `${dict.htCycle}: ${this._formatMMSS(cycleSec)}`;
 
-    if (!this.state.endTime) {
-      // IDLE
-      this.els.pill.classList.remove("running", "ready");
-      this.els.pillLabel.textContent = dict.htPillIdle;
-      this.els.pillFill.style.width = "0%";
-      this.els.quickBtn.classList.add("hidden");
+    if (stateDirty) this._saveState();
 
-      this.els.clock.textContent = this._formatMMSS(cycleSec);
-      this.els.clock.classList.remove("ready");
-      this.els.sub.textContent = dict.htIdleHint;
-      this.els.barFill.style.width = "0%";
-      this.els.barFill.classList.remove("ready");
-
-      this.els.mainBtn.textContent = dict.htStart;
-      this.els.mainBtn.classList.remove("ready-pulse");
-      this.els.stopBtn.classList.add("hidden");
-      if (document.title.startsWith("🌿")) document.title = dict.pageTitle || this.baseTitle;
-      return;
+    // Active counter badge in popover header
+    const totalActive = runningList.length + readyList.length;
+    if (totalActive > 0) {
+      this.els.activeBadge.textContent = `${totalActive} ${dict.htActive}`;
+      this.els.activeBadge.classList.remove("hidden");
+    } else {
+      this.els.activeBadge.classList.add("hidden");
     }
 
-    const remMs = this.state.endTime - now;
-    const durMs = Math.max(1000, this.state.durationMs || cycleSec * 1000);
-    const pct = Math.min(100, Math.max(0, ((durMs - remMs) / durMs) * 100));
+    // Topbar Pill + 1-Click Quick Action Button + Document Title
+    if (readyList.length > 0) {
+      // Show oldest-ready station first
+      readyList.sort((a, b) => a.remMs - b.remMs);
+      const top = readyList[0];
+      const moreCount = readyList.length - 1;
 
-    if (remMs > 0) {
-      // RUNNING
-      const mmss = this._formatMMSS(remMs / 1000);
-      this.els.pill.classList.add("running");
-      this.els.pill.classList.remove("ready");
-      this.els.pillLabel.textContent = mmss;
-      this.els.pillFill.style.width = `${pct.toFixed(1)}%`;
-      this.els.quickBtn.classList.add("hidden");
-
-      this.els.clock.textContent = mmss;
-      this.els.clock.classList.remove("ready");
-      this.els.sub.textContent = `${dict.htReadyAt} ${this._formatClock(this.state.endTime)}`;
-      this.els.barFill.style.width = `${pct.toFixed(1)}%`;
-      this.els.barFill.classList.remove("ready");
-
-      this.els.mainBtn.textContent = `${dict.htHarvestedRestart} ↻`;
-      this.els.mainBtn.classList.remove("ready-pulse");
-      this.els.stopBtn.classList.remove("hidden");
-      if (document.title.startsWith("🌿")) document.title = dict.pageTitle || this.baseTitle;
-    } else {
-      // READY!
       this.els.pill.classList.remove("running");
       this.els.pill.classList.add("ready");
-      this.els.pillLabel.textContent = dict.htPillReady;
+      this.els.pillIcon.textContent = top.st.icon;
+      this.els.pillLabel.textContent = dict[top.st.readyKey];
       this.els.pillFill.style.width = "100%";
+
+      if (moreCount > 0) {
+        this.els.pillExtra.textContent = `+${moreCount}`;
+        this.els.pillExtra.classList.remove("hidden");
+      } else {
+        this.els.pillExtra.classList.add("hidden");
+      }
+
+      this.els.quickBtn.textContent = `${top.st.icon} ${dict[top.st.doneKey]} ↻`;
+      this.els.quickBtn.dataset.quickSt = top.st.id;
       this.els.quickBtn.classList.remove("hidden");
 
-      this.els.clock.textContent = "00:00";
-      this.els.clock.classList.add("ready");
-      const overMin = Math.floor(Math.abs(remMs) / 60000);
-      this.els.sub.textContent = overMin > 0
-        ? `${dict.htReadyNow} (+${overMin} min)`
-        : dict.htReadyNow;
-      this.els.barFill.style.width = "100%";
-      this.els.barFill.classList.add("ready");
+      const extraTxt = moreCount > 0 ? ` (+${moreCount})` : "";
+      document.title = `${top.st.icon} ${dict[top.st.readyKey]}${extraTxt} — ROB RUN`;
+    } else if (runningList.length > 0) {
+      // Show soonest-finishing station
+      runningList.sort((a, b) => a.remMs - b.remMs);
+      const next = runningList[0];
+      const moreCount = runningList.length - 1;
 
-      this.els.mainBtn.textContent = `${dict.htHarvestedRestart} ↻`;
-      this.els.mainBtn.classList.add("ready-pulse");
-      this.els.stopBtn.classList.remove("hidden");
+      this.els.pill.classList.add("running");
+      this.els.pill.classList.remove("ready");
+      this.els.pillIcon.textContent = next.st.icon;
+      this.els.pillLabel.textContent = next.mmss;
+      this.els.pillFill.style.width = `${next.pct.toFixed(1)}%`;
 
-      document.title = `🌿 ${dict.htPillReady} — ROB RUN`;
-
-      if (!this.state.alerted) {
-        this.state.alerted = true;
-        this.lastRepeatAt = now;
-        this._saveState();
-        this.playChime();
-        this._sendDesktopNotification();
-      } else if (this.state.repeat && (now - this.lastRepeatAt) >= 120000) {
-        this.lastRepeatAt = now;
-        this.playChime();
+      if (moreCount > 0) {
+        this.els.pillExtra.textContent = `+${moreCount}`;
+        this.els.pillExtra.classList.remove("hidden");
+      } else {
+        this.els.pillExtra.classList.add("hidden");
       }
+
+      this.els.quickBtn.classList.add("hidden");
+      if (this._isAlertTitle()) document.title = dict.pageTitle || this.baseTitle;
+    } else {
+      // ALL IDLE
+      this.els.pill.classList.remove("running", "ready");
+      this.els.pillIcon.textContent = "⏱️";
+      this.els.pillLabel.textContent = dict.htHubPillIdle;
+      this.els.pillExtra.classList.add("hidden");
+      this.els.pillFill.style.width = "0%";
+      this.els.quickBtn.classList.add("hidden");
+      if (this._isAlertTitle()) document.title = dict.pageTitle || this.baseTitle;
     }
+  }
+
+  _isAlertTitle() {
+    return STATIONS.some((s) => document.title.startsWith(s.icon));
   }
 
   _startLoop() {
@@ -450,12 +835,13 @@ export class HarvestTimer {
       this._setOpen(!this.open);
     });
     this.els.closeBtn.addEventListener("click", () => this._setOpen(false));
+
+    // Topbar 1-click quick restart button for ready station
     this.els.quickBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      this.startOrRestart();
+      const id = this.els.quickBtn.dataset.quickSt;
+      if (id) this.startOrRestart(id);
     });
-    this.els.mainBtn.addEventListener("click", () => this.startOrRestart());
-    this.els.stopBtn.addEventListener("click", () => this.stop());
 
     // Close popover when clicking outside or pressing Esc
     document.addEventListener("click", (e) => {
@@ -465,42 +851,115 @@ export class HarvestTimer {
       if (e.key === "Escape" && this.open) this._setOpen(false);
     });
 
-    // Grow Room upgrades
-    this.mount.querySelectorAll(".ht-upg-btn").forEach((btn) => {
+    // Per-station start/restart, stop, config toggle
+    this.mount.querySelectorAll("[data-act]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.startOrRestart(btn.dataset.act);
+      });
+    });
+
+    this.mount.querySelectorAll("[data-stop]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.stop(btn.dataset.stop);
+      });
+    });
+
+    this.mount.querySelectorAll("[data-toggle-cfg]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const id = el.dataset.toggleCfg;
+        this.expandedId = this.expandedId === id ? null : id;
+        this._syncUI();
+      });
+    });
+
+    // Tier selectors (Reactor & Cargo Boxes)
+    this.mount.querySelectorAll(".ht-tier-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const key = btn.dataset.upg;
-        this.state.customMin = null;
-        this.els.customInput.value = "";
-        this.state[key] = !this.state[key];
+        const id = btn.dataset.st;
+        const ts = this.state.timers[id];
+        ts.tier = btn.dataset.tier;
+        ts.customMin = null;
+        if (this.cardEls[id].minInput) this.cardEls[id].minInput.value = "";
         this._saveState();
         this._syncUI();
       });
     });
 
-    // Custom minutes input + quick preset chips
-    this.els.customInput.addEventListener("input", () => {
-      const v = Number(this.els.customInput.value);
-      this.state.customMin = (v >= 1 && v <= 240) ? v : null;
-      this._saveState();
-      this._syncUI();
+    // Upgrade toggles
+    this.mount.querySelectorAll(".ht-upg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.st;
+        const key = btn.dataset.upg;
+        const ts = this.state.timers[id];
+        ts.customMin = null;
+        if (this.cardEls[id].minInput) this.cardEls[id].minInput.value = "";
+        ts.upgrades[key] = !ts.upgrades[key];
+        this._saveState();
+        this._syncUI();
+      });
     });
 
+    // Custom minutes inputs
+    this.mount.querySelectorAll(".ht-min-input").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const id = inp.dataset.minInput;
+        const ts = this.state.timers[id];
+        const v = Number(inp.value);
+        ts.customMin = (v >= 1 && v <= 240) ? v : null;
+        this._saveState();
+        this._syncUI();
+      });
+    });
+
+    // Custom preset chips
     this.mount.querySelectorAll(".ht-preset-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
+        const id = chip.dataset.st;
         const raw = chip.dataset.presetMin;
+        const ts = this.state.timers[id];
+        const inp = this.cardEls[id].minInput;
         if (!raw) {
-          this.state.customMin = null;
-          this.els.customInput.value = "";
+          ts.customMin = null;
+          if (inp) inp.value = "";
         } else {
-          this.state.customMin = Number(raw);
-          this.els.customInput.value = raw;
+          ts.customMin = Number(raw);
+          if (inp) inp.value = raw;
         }
         this._saveState();
         this._syncUI();
       });
     });
 
-    // Sound selector + immediate preview on change & Test button
+    // Custom timer name input
+    this.mount.querySelectorAll(".ht-name-input").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const id = inp.dataset.st;
+        this.state.timers[id].customName = inp.value;
+        this._saveState();
+        this._syncUI();
+      });
+    });
+
+    // Per-station sound selector + mini preview
+    this.mount.querySelectorAll(".ht-st-sound-sel").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const id = sel.dataset.stSound;
+        this.state.timers[id].sound = sel.value;
+        this._saveState();
+        this.playChime(this.getEffectiveSound(id));
+      });
+    });
+    this.mount.querySelectorAll(".ht-mini-play").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.stPlay;
+        this.playChime(this.getEffectiveSound(id));
+      });
+    });
+
+    // Global sound selector + preview
     this.els.soundSelect.addEventListener("change", () => {
       this.state.sound = this.els.soundSelect.value;
       this._saveState();
