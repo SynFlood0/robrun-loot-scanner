@@ -1182,7 +1182,9 @@ export function evaluateItem(item, enabledTiers, t, lang) {
   if (activeCols.length > 0) {
     const prefixMap = lang === "de"
       ? { Basic: "G", Additional: "Z", Special: "B", Unique: "E" }
-      : { Basic: "B", Additional: "A", Special: "S", Unique: "U" };
+      : lang === "pt"
+        ? { Basic: "B", Additional: "A", Special: "E", Unique: "U" }
+        : { Basic: "B", Additional: "A", Special: "S", Unique: "U" };
     const codes = activeCols.map((c) => `${prefixMap[c.group]}${c.slug.split("-")[1]}`);
     return {
       status: "KEEP",

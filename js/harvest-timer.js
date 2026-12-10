@@ -6,12 +6,12 @@ const STORAGE_KEY = "rr_base_timers_v2";
 const LEGACY_KEY = "rr_harvest_timer_v1";
 
 const SOUND_LIST = [
-  { id: "marimba",   en: "Warm Marimba",      de: "Warme Marimba" },
-  { id: "rhodes",    en: "Soft E-Piano",      de: "E-Piano Akkord" },
-  { id: "windchime", en: "Wind Chimes",       de: "Sanftes Windspiel" },
-  { id: "kalimba",   en: "Kalimba Pluck",     de: "Kalimba" },
-  { id: "glow",      en: "Warm Singing Bowl", de: "Sanfter Gong" },
-  { id: "mute",      en: "Silent (Visual)",   de: "Lautlos (nur visuell)" },
+  { id: "marimba",   en: "Warm Marimba",      de: "Warme Marimba", pt: "Marimba Suave" },
+  { id: "rhodes",    en: "Soft E-Piano",      de: "E-Piano Akkord", pt: "Piano Elétrico Suave" },
+  { id: "windchime", en: "Wind Chimes",       de: "Sanftes Windspiel", pt: "Sinos de Vento" },
+  { id: "kalimba",   en: "Kalimba Pluck",     de: "Kalimba", pt: "Kalimba" },
+  { id: "glow",      en: "Warm Singing Bowl", de: "Sanfter Gong", pt: "Tigela Tibetana" },
+  { id: "mute",      en: "Silent (Visual)",   de: "Lautlos (nur visuell)", pt: "Silencioso (só visual)" },
 ];
 
 // Station definitions — exact Rob Run Build 4055 game-code timings

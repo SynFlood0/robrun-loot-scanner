@@ -12,7 +12,7 @@
 - **Interactive Hover Tooltips** — icon, rarity, Fence sell price, Full price, barter notes, and live collection checklists.
 - **Click-to-Verify / Override** — inspect top 5 visual matches or manually fix any cell.
 - **Collection Tier Toggles** — turn off tiers you aren't chasing (e.g. Unique Tier III) to immediately flip those items to `SELL`.
-- **English (`EN`) & German (`DE`)** switcher.
+- **English (`EN`), German (`DE`) & Brazilian Portuguese (`PT`, default)** switcher (pt-BR shows item names/descriptions in English, as the item database only ships EN/DE).
 - **Export / Copy Marked PNG** — one-click copy to paste straight into Discord.
 
 ## Deploy Free on GitHub Pages (3 Steps)
