@@ -1,5 +1,5 @@
 // Rob Run Car Tuning & Police Comparison Workbench (Datamined Build 4052)
-import { formatMoney } from "./i18n.js?v=20261129b";
+import { formatMoney } from "./i18n.js?v=20261209a";
 
 export const PART_PRICES = {
   ecu:         { none: 0, uncommon: 14000, epic: 75000,  legendary: 330000 },
@@ -26,7 +26,7 @@ export const VEHICLES = [
     id: "fukurou_spark",
     icon: "fukurou_spark.webp",
     name: "Fukurou Spark",
-    alias: { en: "Motel Rental", de: "Motel-Mietwagen" },
+    alias: { en: "Motel Rental", de: "Motel-Mietwagen", pt: "Aluguel do Motel" },
     rarity: "Common",
     tier: 0,
     category: "car",
@@ -47,7 +47,7 @@ export const VEHICLES = [
     id: "longhorn_van",
     icon: "longhorn_van.webp",
     name: "Longhorn Van",
-    alias: { en: "Cargo Van", de: "Transporter" },
+    alias: { en: "Cargo Van", de: "Transporter", pt: "Van de Carga" },
     rarity: "Uncommon",
     tier: 1,
     category: "car",
@@ -75,7 +75,7 @@ export const VEHICLES = [
     id: "fukurou_tensa",
     icon: "fukurou_tensa.webp",
     name: "Fukurou Tensa",
-    alias: { en: "Starter Sedan", de: "Starter-Limousine" },
+    alias: { en: "Starter Sedan", de: "Starter-Limousine", pt: "Sedã Inicial" },
     rarity: "Uncommon",
     tier: 1,
     category: "car",
@@ -103,7 +103,7 @@ export const VEHICLES = [
     id: "longhorn_titan",
     icon: "longhorn_titan.webp",
     name: "Longhorn Titan",
-    alias: { en: "Tier II SUV", de: "Tier-II SUV" },
+    alias: { en: "Tier II SUV", de: "Tier-II SUV", pt: "SUV Tier II" },
     rarity: "Epic",
     tier: 2,
     category: "car",
@@ -131,7 +131,7 @@ export const VEHICLES = [
     id: "royal_e",
     icon: "royal_e.webp",
     name: "Royal E",
-    alias: { en: "BMW Sedan", de: "BMW" },
+    alias: { en: "BMW Sedan", de: "BMW", pt: "BMW" },
     rarity: "Epic",
     tier: 2,
     category: "car",
@@ -159,7 +159,7 @@ export const VEHICLES = [
     id: "royal_j",
     icon: "royal_j.webp",
     name: "Royal J",
-    alias: { en: "Tier III Crossover", de: "Tier-III Crossover" },
+    alias: { en: "Tier III Crossover", de: "Tier-III Crossover", pt: "Crossover Tier III" },
     rarity: "Legendary",
     tier: 3,
     category: "car",
@@ -187,7 +187,7 @@ export const VEHICLES = [
     id: "longhorn_wild",
     icon: "longhorn_wild.webp",
     name: "Longhorn Wild",
-    alias: { en: "Dodge Muscle", de: "Dodge" },
+    alias: { en: "Dodge Muscle", de: "Dodge", pt: "Dodge" },
     rarity: "Legendary",
     tier: 3,
     category: "car",
@@ -215,7 +215,7 @@ export const VEHICLES = [
     id: "buletti_soltempra",
     icon: "buletti_soltempra.webp",
     name: "Buletti Soltempra",
-    alias: { en: "Exotic Supercar", de: "Exotic / Lambo" },
+    alias: { en: "Exotic Supercar", de: "Exotic / Lambo", pt: "Exotic / Lambo" },
     rarity: "Exotic",
     tier: 3,
     category: "car",
@@ -243,7 +243,7 @@ export const VEHICLES = [
     id: "police_guard",
     icon: null,
     name: "Longhorn Guard",
-    alias: { en: "Police Patrol", de: "Polizei-Streife" },
+    alias: { en: "Police Patrol", de: "Polizei-Streife", pt: "Patrulha da Polícia" },
     rarity: "Police",
     tier: 9,
     category: "police",
@@ -264,7 +264,7 @@ export const VEHICLES = [
     id: "police_outrider",
     icon: null,
     name: "Longhorn Outrider",
-    alias: { en: "Police SUV", de: "Polizei-SUV" },
+    alias: { en: "Police SUV", de: "Polizei-SUV", pt: "SUV da Polícia" },
     rarity: "Police",
     tier: 9,
     category: "police",
@@ -285,7 +285,7 @@ export const VEHICLES = [
     id: "police_wild",
     icon: null,
     name: "Longhorn Wild Guard",
-    alias: { en: "Police Interceptor", de: "Polizei-Abfangjäger" },
+    alias: { en: "Police Interceptor", de: "Polizei-Abfangjäger", pt: "Interceptador da Polícia" },
     rarity: "Police",
     tier: 9,
     category: "police",
@@ -390,7 +390,7 @@ export function computeBuild(carId, parts) {
 
 function fmtNum(n, lang, decimals = 1) {
   const s = Number(n).toFixed(decimals);
-  return lang === "de" ? s.replace(".", ",") : s;
+  return lang === "de" || lang === "pt" ? s.replace(".", ",") : s;
 }
 
 function fmtDelta(diff, unit, lang, decimals = 1) {
@@ -784,7 +784,7 @@ export class VehicleWorkbench {
                 ${tagHtml}
               </div>
               <div class="vf-name-sub">
-                ${escapeHtml(car.alias?.[lang] || "")} · ${car.seats} ${escapeHtml(dict.vehSeats)} · ${car.gears} ${escapeHtml(dict.vehGears)}${car.price ? ` · ${formatMoney(car.price, lang)}` : ""}
+                ${escapeHtml(car.alias?.[lang] || car.alias?.en || "")} · ${car.seats} ${escapeHtml(dict.vehSeats)} · ${car.gears} ${escapeHtml(dict.vehGears)}${car.price ? ` · ${formatMoney(car.price, lang)}` : ""}
               </div>
             </div>
           </div>

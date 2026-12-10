@@ -431,9 +431,49 @@ export class RobRunScanner {
           nrows++;
         } else break;
       }
+      // Tall items (1x2, 2x2 ...) in the last row hide that row's border lines and their bright
+      // art fails rowValid(), so the grid would stop one row early and the lower halves of those
+      // items would be matched as bogus 1x1 crops. If art keeps going across the bottom edge of
+      // the last row (no border line, similar pixels on both sides), the next row exists.
+      const stdAt = (xa, ya, xz, yz) => {
+        if (xz <= xa || yz <= ya || xa < 0 || ya < 0 || xz > W || yz > H) return 0;
+        let sm = 0, sm2 = 0, n = 0;
+        for (let y = ya; y < yz; y += 2) {
+          for (let x = xa; x < xz; x += 2) {
+            const v = gray[y * W + x];
+            sm += v; sm2 += v * v; n++;
+          }
+        }
+        if (!n) return 0;
+        const mean = sm / n;
+        return Math.sqrt(Math.max(0, sm2 / n - mean * mean));
+      };
+      const artContinues = (yb) => {
+        const y = Math.round(yb);
+        if (y + 8 >= H) return false;
+        let occupied = 0, continued = 0;
+        for (let c = 0; c < ncols; c++) {
+          const xa = Math.round(x0F + c * cwF) + 7, xz = Math.round(x0F + (c + 1) * cwF) - 7;
+          if (xz <= xa || xa < 0 || xz > W) continue;
+          if (stdAt(xa, Math.round(yb - chF) + 7, xz, y - 7) < 11) continue; // empty slot
+          occupied++;
+          let line = 0;
+          for (let dy = -2; dy <= 2; dy++) line = Math.max(line, segH(y + dy, xa, xz));
+          if (line >= 0.08) continue; // real border -> the item ends here
+          if (stdAt(xa, y + 7, xz, Math.min(H, Math.round(yb + chF)) - 7) < 11) continue;
+          let diff = 0, cnt = 0;
+          for (let x = xa; x < xz; x += 2) {
+            diff += Math.abs(gray[(y - 4) * W + x] - gray[(y + 4) * W + x]);
+            cnt++;
+          }
+          if (diff / Math.max(1, cnt) < 24) continued++;
+        }
+        return occupied > 0 && continued >= Math.max(1, Math.ceil(occupied * 0.3));
+      };
       while (nrows < 12) {
         const ryNext = y0F + nrows * chF;
-        if (ryNext + chF <= H + edgeTol && rowValid(Math.round(ryNext), Math.round(x0F), Math.round(x0F + ncols * cwF), ncols, false, chF)) {
+        if (ryNext + chF > H + edgeTol) break;
+        if (rowValid(Math.round(ryNext), Math.round(x0F), Math.round(x0F + ncols * cwF), ncols, false, chF) || artContinues(ryNext)) {
           nrows++;
         } else break;
       }
@@ -1182,7 +1222,9 @@ export function evaluateItem(item, enabledTiers, t, lang) {
   if (activeCols.length > 0) {
     const prefixMap = lang === "de"
       ? { Basic: "G", Additional: "Z", Special: "B", Unique: "E" }
-      : { Basic: "B", Additional: "A", Special: "S", Unique: "U" };
+      : lang === "pt"
+        ? { Basic: "B", Additional: "A", Special: "E", Unique: "U" }
+        : { Basic: "B", Additional: "A", Special: "S", Unique: "U" };
     const codes = activeCols.map((c) => `${prefixMap[c.group]}${c.slug.split("-")[1]}`);
     return {
       status: "KEEP",

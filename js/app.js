@@ -1,7 +1,7 @@
-import { I18N, formatMoney, formatColFull } from "./i18n.js?v=20261129b";
-import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261129c";
-import { VehicleWorkbench } from "./vehicles.js?v=20261129b";
-import { HarvestTimer } from "./harvest-timer.js?v=20261129b";
+import { I18N, formatMoney, formatColFull } from "./i18n.js?v=20261209a";
+import { RobRunScanner, evaluateItem } from "./scanner.js?v=20261210b";
+import { VehicleWorkbench } from "./vehicles.js?v=20261209a";
+import { HarvestTimer } from "./harvest-timer.js?v=20261209a";
 
 const scanner = new RobRunScanner();
 
@@ -24,7 +24,7 @@ function loadSavedTiers() {
 
 const state = {
   view: "scanner", // "scanner" | "database"
-  lang: localStorage.getItem("rr_lang") || (navigator.language?.toLowerCase().startsWith("de") ? "de" : "en"),
+  lang: localStorage.getItem("rr_lang") || "pt",
   enabledTiers: loadSavedTiers(),
   onlySell: false,
   sellScope: "tab", // "tab" | "all"
@@ -109,7 +109,7 @@ function t() {
 
 function itemName(it) {
   if (!it) return "—";
-  return state.lang === "de" ? (it.de || it.en) : it.en;
+  return state.lang === "de" ? (it.de || it.en) : it.en; // pt-BR: English item names
 }
 
 function itemDesc(it) {
@@ -694,7 +694,7 @@ function showTooltip(slot, clientX, clientY) {
     ${lowWarn}
     <div class="tip-footer">
       <span>${dict.tipConfidence}: ${confPct}%</span>
-      <span>${state.lang === "de" ? "Klicken zum Ändern" : "Click to fix"}</span>
+      <span>${dict.tipClickToFix}</span>
     </div>
   `;
 
@@ -860,7 +860,7 @@ function renderDatabase() {
     const ev = evaluateItem(it, state.enabledTiers, dict, state.lang);
     const srcs = itemSources(it);
     const firstLoc = srcs[0] || dict.tipNoSource;
-    const stateTag = it.state === "Full" ? (state.lang === "de" ? " (Voll)" : " (Full)") : it.state === "Filling" ? (state.lang === "de" ? " (Füllend)" : " (Filling)") : "";
+    const stateTag = it.state === "Full" ? ` (${dict.stateFull})` : it.state === "Filling" ? ` (${dict.stateFilling})` : "";
 
     const btn = document.createElement("button");
     btn.className = `db-item-card${it.id === state.dbSelectedId ? " selected" : ""}`;
@@ -904,7 +904,7 @@ function renderDbDetail() {
   const slotsCount = Math.max(1, (it.w || 1) * (it.h || 1));
   const perSlot = it.sell ? Math.round(it.sell / slotsCount) : 0;
   const lv5Price = it.sell ? Math.round(it.sell * 1.5) : 0;
-  const stateTag = it.state === "Full" ? (state.lang === "de" ? " · Voll" : " · Full") : it.state === "Filling" ? (state.lang === "de" ? " · Füllend" : " · Filling") : "";
+  const stateTag = it.state === "Full" ? ` · ${dict.stateFull}` : it.state === "Filling" ? ` · ${dict.stateFilling}` : "";
 
   const shortChips = srcs.filter((s) => s.length < 56);
   const longNotes = srcs.filter((s) => s.length >= 56);
