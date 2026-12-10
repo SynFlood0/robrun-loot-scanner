@@ -554,6 +554,45 @@ export class RobRunScanner {
       if (selected.length && (p.score < bestSc * 0.50 || Math.abs(p.cw - bestCw) > bestCw * 0.10)) continue;
       selected.push(p);
     }
+    // Tail extension: tall (1x2 / 2x2 ...) items sitting in the last detected row hide that
+    // row's border lines (and bright art breaks the row-validity test), so expandAndRefine()
+    // stops one row early and the bottom halves of those items get matched as bogus 1x1 crops.
+    // If occupied cells of the last row have no bottom border while art keeps going below it,
+    // and the image has room for that row, add the row.
+    const cellStdAt = (xa, ya, xz, yz) => {
+      if (xz <= xa || yz <= ya) return 0;
+      let s = 0, s2 = 0, n = 0;
+      for (let y = ya; y < yz; y += 2) {
+        for (let x = xa; x < xz; x += 2) {
+          const v = gray[y * W + x];
+          s += v; s2 += v * v; n++;
+        }
+      }
+      if (!n) return 0;
+      const mean = s / n;
+      return Math.sqrt(Math.max(0, s2 / n - mean * mean));
+    };
+    for (const g of selected) {
+      for (let guard = 0; guard < 3 && g.nrows < 12; guard++) {
+        const yb = g.y0 + g.nrows * g.ch;
+        if (yb + g.ch * 0.8 > H + 2) break; // no room for another full row
+        let occupied = 0, continued = 0;
+        for (let c = 0; c < g.ncols; c++) {
+          const xa = Math.round(g.x0 + c * g.cw) + 7, xz = Math.round(g.x0 + (c + 1) * g.cw) - 7;
+          if (xa < 0 || xz > W) continue;
+          if (cellStdAt(xa, Math.round(yb - g.ch) + 7, xz, Math.round(yb) - 7) < 11) continue; // empty slot
+          occupied++;
+          let line = 0;
+          for (let dy = -2; dy <= 2; dy++) line = Math.max(line, segH(Math.round(yb) + dy, xa, xz));
+          if (line >= 0.12) continue; // real border present -> item ends here
+          const below = cellStdAt(xa, Math.round(yb) + 7, xz, Math.min(H, Math.round(yb + g.ch)) - 7);
+          if (below >= 11) continued++;
+        }
+        if (!occupied || continued < Math.max(1, Math.ceil(occupied * 0.5))) break;
+        g.nrows++;
+      }
+    }
+
     selected.sort((a, b) => a.x0 - b.x0);
     return {
       grids: selected.map(({ x0, y0, cw, ch, ncols, nrows }) => ({ x0, y0, cw, ch, ncols, nrows })),
